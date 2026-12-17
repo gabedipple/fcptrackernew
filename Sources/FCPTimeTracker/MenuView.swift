@@ -70,7 +70,7 @@ struct MenuView: View {
             // Today, per client
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Today").font(AppFont.text(13, .semibold)).foregroundStyle(Theme.text)
+                    Text("Today").font(AppFont.text(13, .bold)).foregroundStyle(Theme.heading)
                     Spacer()
                     Text(Fmt.hm(report.totalSeconds)).font(AppFont.number(16, .bold)).foregroundStyle(Theme.text)
                 }

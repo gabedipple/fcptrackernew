@@ -123,6 +123,13 @@ enum Theme {
         colors: [.themed(dark: 0xF3EEF8, light: 0x1F2A5C), .themed(dark: 0xD9CCF0, light: 0x3B4FA0)],
         startPoint: .topLeading, endPoint: .bottomTrailing)
     static let onAccent = Color.themed(dark: 0x1A1424, light: 0xFFFFFF)
+    /// Colour for selections and titles: sky to violet in light mode,
+    /// magenta to violet in dark mode.
+    static let highlightGradient = LinearGradient(
+        colors: [.themed(dark: 0xD0459F, light: 0x2FA8E0), .themed(dark: 0x8A5BF0, light: 0x7B5CF0)],
+        startPoint: .leading, endPoint: .trailing)
+    /// Section headings and the selected item's label.
+    static let heading = Color.themed(dark: 0xE9BDFF, light: 0x3B4FA0)
     static let money = Color.themed(dark: 0x5FF0B8, light: 0x13987A)
     static let live = money
     static let warning = Color.themed(dark: 0xFFC46A, light: 0xD9900A)
@@ -269,6 +276,17 @@ extension View {
     }
 }
 
+/// Coloured glass behind a selected item (sidebar tab, list row).
+struct HighlightShape: View {
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape.fill(Theme.highlightGradient.opacity(0.22))
+            .overlay(shape.strokeBorder(Theme.highlightGradient.opacity(0.6), lineWidth: 1))
+    }
+}
+
 /// A well inside a glass panel.
 struct SunkenShape: View {
     let cornerRadius: CGFloat
@@ -336,7 +354,7 @@ struct IconButton: View {
     }
 }
 
-/// Two-option switch: a glass track with the chosen option as a bright chip.
+/// Two-option switch: a glass track with the chosen option in the highlight gradient.
 struct PillToggle: View {
     let left: String
     let right: String
@@ -355,12 +373,12 @@ struct PillToggle: View {
         Button(action: action) {
             Text(title)
                 .font(AppFont.text(12, selected ? .bold : .semibold))
-                .foregroundStyle(selected ? Theme.text : Theme.muted)
+                .foregroundStyle(selected ? Color.white : Theme.muted)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
                 .background {
                     if selected {
-                        Capsule().fill(Theme.chip)
+                        Capsule().fill(Theme.highlightGradient)
                             .shadow(color: Theme.panelShadow, radius: 5, x: 0, y: 2)
                     }
                 }

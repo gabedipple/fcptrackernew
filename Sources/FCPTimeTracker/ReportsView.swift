@@ -34,16 +34,16 @@ struct ReportsView: View {
                             Image(systemName: t.icon)
                                 .font(.system(size: 12, weight: .semibold))
                                 .frame(width: 18)
-                                .foregroundStyle(tab == t ? Theme.accent : Theme.faint)
+                                .foregroundStyle(tab == t ? Theme.heading : Theme.faint)
                             Text(t.rawValue)
-                                .font(AppFont.text(14, tab == t ? .semibold : .regular))
-                                .foregroundStyle(tab == t ? Theme.accent : Theme.muted)
+                                .font(AppFont.text(14, tab == t ? .bold : .regular))
+                                .foregroundStyle(tab == t ? Theme.heading : Theme.muted)
                             Spacer()
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
                         .background {
-                            if tab == t { SunkenShape(cornerRadius: 12) }
+                            if tab == t { HighlightShape(cornerRadius: 12) }
                         }
                         .contentShape(Rectangle())
                     }
@@ -88,7 +88,7 @@ struct PageTitle: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(title).font(AppFont.text(24, .bold)).foregroundStyle(Theme.text)
+            Text(title).font(AppFont.text(24, .bold)).foregroundStyle(Theme.highlightGradient)
             if let detail {
                 Text(detail).font(AppFont.text(13)).foregroundStyle(Theme.muted)
             }
@@ -186,7 +186,7 @@ struct SummaryView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Client › Event › Project").font(AppFont.text(12, .semibold))
+                    Text("Client › Event › Project").font(AppFont.text(12, .bold)).foregroundStyle(Theme.heading)
                     Spacer()
                     Text("Time").font(AppFont.text(12, .semibold)).frame(width: 70, alignment: .trailing)
                     Text("Amount").font(AppFont.text(12, .semibold)).frame(width: 100, alignment: .trailing)
@@ -218,7 +218,7 @@ struct SummaryView: View {
                         .padding(.horizontal, 4)
                         .background {
                             if (node.isProject || node.isEvent) && node.id == pieProjectID {
-                                SunkenShape(cornerRadius: 8)
+                                HighlightShape(cornerRadius: 8)
                             }
                         }
                         .contentShape(Rectangle())
@@ -244,7 +244,7 @@ struct SummaryView: View {
     private func chartCard(_ report: Report) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Time by day").font(AppFont.text(15, .bold))
+                Text("Time by day").font(AppFont.text(15, .bold)).foregroundStyle(Theme.heading)
                 Spacer()
                 PillToggle(left: "Events", right: "Tasks", isRight: $chartByTask)
             }
@@ -479,7 +479,7 @@ struct SessionsView: View {
                             HStack(spacing: 8) {
                                 Text(day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                                     .font(AppFont.text(14, .bold))
-                                    .foregroundStyle(Theme.text)
+                                    .foregroundStyle(Theme.heading)
                                 Text(sessions.count == 1 ? "1 session" : "\(sessions.count) sessions")
                                     .font(AppFont.text(12))
                                     .foregroundStyle(Theme.muted)
@@ -740,7 +740,7 @@ struct ClientsView: View {
             PageTitle(title: "Clients & Rates")
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Which client is each event for?").font(AppFont.text(15, .bold))
+                    Text("Which client is each event for?").font(AppFont.text(15, .bold)).foregroundStyle(Theme.heading)
                     Text("Events bill to a client with the same name until you assign one. Several events can share a client.")
                         .font(AppFont.text(12)).foregroundStyle(Theme.muted)
                     List(store.knownEvents()) { key in
@@ -752,7 +752,7 @@ struct ClientsView: View {
                 }
                 .card()
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Hourly rates").font(AppFont.text(15, .bold))
+                    Text("Hourly rates").font(AppFont.text(15, .bold)).foregroundStyle(Theme.heading)
                     Text("Used for the Billable column and CSV export.")
                         .font(AppFont.text(12)).foregroundStyle(Theme.muted)
                     List(store.allClientNames(), id: \.self) { client in
@@ -962,6 +962,7 @@ struct ProjectPieCard: View {
                         .lineLimit(1)
                     Text(project.name)
                         .font(AppFont.text(17, .bold))
+                        .foregroundStyle(Theme.highlightGradient)
                         .lineLimit(1)
                 }
                 Spacer()
