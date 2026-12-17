@@ -119,7 +119,7 @@ struct MenuView: View {
         // The popover window doesn't always shrink when the content does
         // (e.g. when Final Cut quits), so fill it and pin the content to the top.
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(GlassBackground().ignoresSafeArea())
+        .background(GlassBackground(material: .popover).ignoresSafeArea())
     }
 
     private var statusColor: Color {

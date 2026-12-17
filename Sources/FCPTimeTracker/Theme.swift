@@ -153,20 +153,45 @@ enum Theme {
     static let unclassified = Color.themed(dark: 0x8E86A0, light: 0x8A90A0)
 }
 
-/// Soft colour blobs behind the glass.
+/// Real macOS blur of whatever is behind the window (the desktop and other
+/// windows), the same material Finder's sidebar and menus use.
+struct WindowBlur: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .underWindowBackground
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.material = material
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = material
+    }
+}
+
+/// See-through window background: the blurred desktop, with a faint wash of
+/// the theme's colour blobs on top so the glass keeps its tint.
 struct GlassBackground: View {
+    var material: NSVisualEffectView.Material = .underWindowBackground
+    var tint: Double = 0.3
+
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height, d = max(w, h)
-            ZStack {
-                Theme.surface
-                blob(Theme.blobs[0], size: d * 0.75).position(x: w * 0.15, y: h * 0.1)
-                blob(Theme.blobs[1], size: d * 0.7).position(x: w * 0.88, y: h * 0.08)
-                blob(Theme.blobs[2], size: d * 0.7).position(x: w * 0.6, y: h * 0.6)
-                blob(Theme.blobs[3], size: d * 0.8).position(x: w * 0.08, y: h * 0.92)
-                blob(Theme.blobs[0], size: d * 0.6).position(x: w * 0.95, y: h * 0.95)
+        ZStack {
+            WindowBlur(material: material)
+            GeometryReader { geo in
+                let w = geo.size.width, h = geo.size.height, d = max(w, h)
+                ZStack {
+                    blob(Theme.blobs[0], size: d * 0.75).position(x: w * 0.15, y: h * 0.1)
+                    blob(Theme.blobs[1], size: d * 0.7).position(x: w * 0.88, y: h * 0.08)
+                    blob(Theme.blobs[2], size: d * 0.7).position(x: w * 0.6, y: h * 0.6)
+                    blob(Theme.blobs[3], size: d * 0.8).position(x: w * 0.08, y: h * 0.92)
+                }
+                .clipped()
             }
-            .clipped()
+            .opacity(tint)
+            .allowsHitTesting(false)
         }
     }
 
