@@ -54,50 +54,61 @@ extension NSColor {
 }
 
 extension Color {
-    /// A colour that switches between its dark ("Violet Night") and light
-    /// ("Daylight") value with the window's appearance.
+    /// A colour that switches between its dark (charcoal) and light (white)
+    /// value with the window's appearance.
     static func themed(dark: UInt32, light: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return NSColor(hex: isDark ? dark : light)
         })
     }
+
+    /// The same colour in light and dark.
+    static func hex(_ value: UInt32) -> Color { Color(nsColor: NSColor(hex: value)) }
 }
 
-/// Night Edit colours: Violet Night in dark mode, Daylight in light mode.
+/// Soft UI on one surface: white in light mode, charcoal in dark mode.
+/// Panels are pressed out of the surface (raised) or into it (sunken)
+/// with a highlight and a shadow instead of borders. The accent and event
+/// colours are the "colour blocks" palette, the same in both modes.
 enum Theme {
-    static let window = Color.themed(dark: 0x14161B, light: 0xFFFFFF)
-    static let sidebar = Color.themed(dark: 0x101216, light: 0xF4F5F8)
-    static let popover = Color.themed(dark: 0x1A1C22, light: 0xFFFFFF)
-    static let card = Color.themed(dark: 0x1A1C22, light: 0xF7F8FA)
-    static let cardBorder = Color.themed(dark: 0x262A33, light: 0xE3E6EC)
-    static let raised = Color.themed(dark: 0x22252D, light: 0xEEF0F4)
-    static let line = Color.themed(dark: 0x2A2E37, light: 0xE3E6EC)
-    static let grid = Color.themed(dark: 0x2C3039, light: 0xDDE0E7)
+    /// The one surface everything sits on.
+    static let surface = Color.themed(dark: 0x1E2028, light: 0xECEEF2)
+    /// Light edge of a raised panel (top left).
+    static let highlight = Color.themed(dark: 0x2B2D35, light: 0xFFFFFF)
+    /// Dark edge of a raised panel (bottom right).
+    static let shadow = Color.themed(dark: 0x0D0E12, light: 0xBDC0C8)
 
-    static let text = Color.themed(dark: 0xECEEF3, light: 0x15171C)
+    static let window = surface
+    static let sidebar = surface
+    static let popover = surface
+    static let card = surface
+    static let raised = surface
+    static let line = Color.themed(dark: 0x2C2F38, light: 0xD9DCE3)
+    static let grid = Color.themed(dark: 0x30333D, light: 0xD2D5DC)
+
+    static let text = Color.themed(dark: 0xECEEF3, light: 0x22252D)
     static let text2 = Color.themed(dark: 0xC5CAD3, light: 0x3A3F4B)
     static let muted = Color.themed(dark: 0x9BA1AE, light: 0x5D6472)
     static let faint = Color.themed(dark: 0x8A90A0, light: 0x646B78)
 
-    static let accent = Color.themed(dark: 0x8B7CFF, light: 0x6A55F5)
-    static let onAccent = Color.themed(dark: 0x0E0F13, light: 0xFFFFFF)
-    static let money = Color.themed(dark: 0x3DF5A2, light: 0x0B8A5F)
-    static let live = Color.themed(dark: 0x3DF5A2, light: 0x12A87A)
-    static let warning = Color.themed(dark: 0xFFC857, light: 0xB07D00)
-    static let danger = Color.themed(dark: 0xFF7A59, light: 0xC93A22)
+    // Colour blocks palette
+    static let blue = Color.hex(0x037CC1)
+    static let orange = Color.hex(0xFB8700)
+    static let pink = Color.hex(0xFB4673)
+    static let red = Color.hex(0xF73710)
+    static let yellow = Color.hex(0xFAC400)
+    static let green = Color.hex(0x018E64)
+
+    static let accent = blue
+    static let onAccent = Color.white
+    static let money = green
+    static let live = green
+    static let warning = yellow
+    static let danger = red
 
     /// Colours handed out to events (and clients) by name.
-    static let eventPalette: [Color] = [
-        .themed(dark: 0xFF7A59, light: 0xF0603F),   // coral
-        .themed(dark: 0x4FC3F7, light: 0x1E8FE0),   // sky
-        .themed(dark: 0xC38BFF, light: 0x9B5CF5),   // lilac
-        .themed(dark: 0xFFC857, light: 0xE8A400),   // amber
-        .themed(dark: 0x3DF5A2, light: 0x12A87A),   // mint
-        .themed(dark: 0xFF8FB1, light: 0xE0457B),   // pink
-        .themed(dark: 0x7BE0D6, light: 0x0F9E94),   // teal
-        .themed(dark: 0xB8C2FF, light: 0x4F63D9),   // periwinkle
-    ]
+    static let eventPalette: [Color] = [red, blue, pink, yellow, green, orange]
 
     /// A steady colour per name, so an event keeps its colour everywhere.
     static func eventColor(_ name: String) -> Color {
@@ -149,40 +160,90 @@ enum AppFont {
 // MARK: - Shared pieces
 
 extension View {
-    /// The rounded panel used for every section of the Reports window.
+    /// Pressed out of the surface: a highlight top left, a shadow bottom right.
+    func raisedSurface(cornerRadius: CGFloat, depth: CGFloat = 1) -> some View {
+        background(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(Theme.surface)
+                .shadow(color: Theme.highlight, radius: 7 * depth, x: -5 * depth, y: -5 * depth)
+                .shadow(color: Theme.shadow, radius: 8 * depth, x: 6 * depth, y: 6 * depth)
+        )
+    }
+
+    /// Pressed into the surface: shadow inside the top left, light inside the bottom right.
+    func sunkenSurface(cornerRadius: CGFloat) -> some View {
+        background(SunkenShape(cornerRadius: cornerRadius))
+    }
+
+    /// The raised panel used for every section of the Reports window.
     func card(padding: CGFloat = 16) -> some View {
         self
             .padding(padding)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.cardBorder))
+            .raisedSurface(cornerRadius: 18)
     }
 }
 
-/// Filled violet button ("Open Reports", "Add Time…").
+/// A rounded rectangle that looks pressed into the surface.
+struct SunkenShape: View {
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape
+            .fill(Theme.surface)
+            .overlay(
+                shape.stroke(Theme.shadow, lineWidth: 6)
+                    .blur(radius: 4)
+                    .offset(x: 2, y: 2)
+                    .clipShape(shape)
+            )
+            .overlay(
+                shape.stroke(Theme.highlight, lineWidth: 6)
+                    .blur(radius: 4)
+                    .offset(x: -2, y: -2)
+                    .clipShape(shape)
+            )
+    }
+}
+
+/// Filled blue button ("Open Reports", "Add Time…").
 struct AccentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(AppFont.text(13, .bold))
             .foregroundStyle(Theme.onAccent)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accent))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Theme.accent)
+                    .shadow(color: Theme.highlight, radius: 4, x: -3, y: -3)
+                    .shadow(color: Theme.shadow, radius: 5, x: 3, y: 4)
+            )
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .contentShape(Rectangle())
     }
 }
 
-/// Quiet bordered button ("Export CSV", "Quit").
+/// Raised surface-coloured button ("Export CSV", "Quit"); sinks when pressed.
 struct SoftButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(AppFont.text(13, .semibold))
             .foregroundStyle(Theme.text)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.raised))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line))
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background {
+                if configuration.isPressed {
+                    SunkenShape(cornerRadius: 11)
+                } else {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Theme.surface)
+                        .shadow(color: Theme.highlight, radius: 4, x: -3, y: -3)
+                        .shadow(color: Theme.shadow, radius: 5, x: 3, y: 4)
+                }
+            }
             .contentShape(Rectangle())
     }
 }
@@ -208,7 +269,7 @@ struct IconButton: View {
     }
 }
 
-/// Two-option pill switch, like the Events / Tasks toggle in the mockup.
+/// Two-option switch: a sunken track with the chosen option raised out of it.
 struct PillToggle: View {
     let left: String
     let right: String
@@ -219,18 +280,25 @@ struct PillToggle: View {
             segment(left, selected: !isRight) { isRight = false }
             segment(right, selected: isRight) { isRight = true }
         }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.sidebar))
+        .padding(4)
+        .sunkenSurface(cornerRadius: 12)
     }
 
     private func segment(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(AppFont.text(12, selected ? .bold : .semibold))
-                .foregroundStyle(selected ? Theme.onAccent : Theme.muted)
+                .foregroundStyle(selected ? Theme.accent : Theme.muted)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(selected ? Theme.accent : Color.clear))
+                .padding(.vertical, 6)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Theme.surface)
+                            .shadow(color: Theme.highlight, radius: 3, x: -2, y: -2)
+                            .shadow(color: Theme.shadow, radius: 4, x: 2, y: 3)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

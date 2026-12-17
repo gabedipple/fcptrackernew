@@ -37,13 +37,14 @@ struct ReportsView: View {
                                 .foregroundStyle(tab == t ? Theme.accent : Theme.faint)
                             Text(t.rawValue)
                                 .font(AppFont.text(14, tab == t ? .semibold : .regular))
-                                .foregroundStyle(tab == t ? Theme.text : Theme.muted)
+                                .foregroundStyle(tab == t ? Theme.accent : Theme.muted)
                             Spacer()
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(tab == t ? Theme.accent.opacity(0.16) : Color.clear))
+                        .background {
+                            if tab == t { SunkenShape(cornerRadius: 12) }
+                        }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -57,11 +58,9 @@ struct ReportsView: View {
             }
             .padding(12)
             .padding(.top, 6)
-            .frame(width: 200)
+            .frame(width: 210)
             .frame(maxHeight: .infinity)
             .background(Theme.sidebar)
-
-            Rectangle().fill(Theme.line).frame(width: 1)
 
             Group {
                 switch tab {
@@ -161,8 +160,7 @@ struct SummaryView: View {
                 .fixedSize()
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.raised))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line))
+                .raisedSurface(cornerRadius: 11, depth: 0.5)
             }
 
             HStack(spacing: 14) {
@@ -241,7 +239,7 @@ struct SummaryView: View {
                         y: .value("Time", point.hours),
                         width: .ratio(0.62)
                     )
-                    .cornerRadius(5)
+                    .cornerRadius(7)
                     .foregroundStyle(by: .value(chartByTask ? "Task" : "Event", point.event))
                 }
                 .chartXScale(domain: report.chartColumns)
@@ -274,6 +272,8 @@ struct SummaryView: View {
                 }
                 .chartLegend(.hidden)
                 .frame(height: 230)
+                .padding(14)
+                .sunkenSurface(cornerRadius: 16)
 
                 // Legend with each colour's total
                 let legendTotals = Dictionary(grouping: points, by: \.event).mapValues { $0.reduce(0) { $0 + $1.hours } }

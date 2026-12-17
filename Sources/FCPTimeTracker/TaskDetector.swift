@@ -19,12 +19,12 @@ enum TaskKind: String, CaseIterable, Identifiable {
     /// Fixed colour per task, so charts always match.
     var color: Color {
         switch self {
-        case .cutting: return .themed(dark: 0x4FC3F7, light: 0x1E8FE0)
-        case .colour: return .themed(dark: 0xFF7A59, light: 0xF0603F)
-        case .audio: return .themed(dark: 0x3DF5A2, light: 0x12A87A)
-        case .captions: return .themed(dark: 0xFFC857, light: 0xE8A400)
-        case .effects: return .themed(dark: 0xC38BFF, light: 0x9B5CF5)
-        case .export: return .themed(dark: 0x8E96A8, light: 0x8A90A0)
+        case .cutting: return Theme.blue
+        case .colour: return Theme.red
+        case .audio: return Theme.green
+        case .captions: return Theme.yellow
+        case .effects: return Theme.pink
+        case .export: return Theme.orange
         }
     }
 

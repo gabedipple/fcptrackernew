@@ -31,28 +31,27 @@ struct MenuView: View {
             // What Final Cut is working on
             if let ctx = tracker.context {
                 let tint = Theme.eventColor(ctx.event)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(store.clientName(for: ctx.eventKey)) · \(ctx.event)")
-                        .font(AppFont.text(12, .semibold))
-                        .foregroundStyle(tint)
-                        .lineLimit(1)
-                    Text(ctx.displayProject)
-                        .font(AppFont.text(17, .bold))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                    Text("Library: \(ctx.library)")
-                        .font(AppFont.text(12))
-                        .foregroundStyle(Theme.muted)
-                        .lineLimit(1)
+                HStack(spacing: 12) {
+                    Capsule().fill(tint).frame(width: 5)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(store.clientName(for: ctx.eventKey)) · \(ctx.event)")
+                            .font(AppFont.text(12, .semibold))
+                            .foregroundStyle(tint)
+                            .lineLimit(1)
+                        Text(ctx.displayProject)
+                            .font(AppFont.text(17, .bold))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Text("Library: \(ctx.library)")
+                            .font(AppFont.text(12))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(LinearGradient(colors: [tint.opacity(0.16), tint.opacity(0.03)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                )
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.28)))
+                .raisedSurface(cornerRadius: 16, depth: 0.6)
 
                 HStack(spacing: 10) {
                     BigTile(title: "Project today", value: Fmt.hm(store.totalSeconds(for: ctx, from: today.start, to: today.end)))
@@ -92,8 +91,6 @@ struct MenuView: View {
                 }
             }
 
-            Rectangle().fill(Theme.line).frame(height: 1)
-
             HStack(spacing: 8) {
                 Toggle(isOn: $tracker.paused) {
                     Text("Pause tracking").font(AppFont.text(13)).foregroundStyle(Theme.text2)
@@ -117,8 +114,8 @@ struct MenuView: View {
                     .foregroundStyle(Theme.muted)
             }
         }
-        .padding(18)
-        .frame(width: 320)
+        .padding(20)
+        .frame(width: 330)
         // The popover window doesn't always shrink when the content does
         // (e.g. when Final Cut quits), so fill it and pin the content to the top.
         .frame(maxHeight: .infinity, alignment: .top)
@@ -152,24 +149,25 @@ private struct BigTile: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.raised))
+        .sunkenSurface(cornerRadius: 14)
     }
 }
 
-/// Thin rounded bar with a soft glow, for share-of-total.
+/// Coloured bar in a sunken track, for share-of-total.
 struct ProgressBar: View {
     let fraction: Double
     let color: Color
-    var height: CGFloat = 5
+    var height: CGFloat = 10
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.line)
+                SunkenShape(cornerRadius: height / 2)
                 Capsule()
                     .fill(color)
-                    .frame(width: max(height, geo.size.width * min(1, max(0, fraction))))
-                    .shadow(color: color.opacity(0.6), radius: 5)
+                    .frame(width: max(height - 4, (geo.size.width - 4) * min(1, max(0, fraction))),
+                           height: height - 4)
+                    .padding(.leading, 2)
             }
         }
         .frame(height: height)
