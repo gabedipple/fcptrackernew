@@ -49,6 +49,45 @@ final class Store: ObservableObject {
         exec("ALTER TABLE sessions ADD COLUMN work_id INTEGER")
         exec("ALTER TABLE sessions ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
         exec("ALTER TABLE sessions ADD COLUMN task TEXT")
+        removeUnknownEvent()
+    }
+
+    /// Older versions logged a few seconds under "Unknown event" when the
+    /// project wasn't detected yet. Give that time to the project worked on
+    /// right after it (or right before it, within 5 minutes); drop it if
+    /// there's none. Runs at every launch; does nothing once it's clean.
+    private func removeUnknownEvent() {
+        let unknown = FCPContext.legacyUnknown
+        var rows: [(id: Int64, start: Double, end: Double)] = []
+        run("SELECT id, start, end FROM sessions WHERE library = ? AND event = ?", [unknown.library, unknown.event]) { s in
+            rows.append((sqlite3_column_int64(s, 0), sqlite3_column_double(s, 1), sqlite3_column_double(s, 2)))
+        }
+        let gap = 5.0 * 60
+        exec("BEGIN")
+        for row in rows {
+            var target: FCPContext?
+            let nearby = "SELECT library, event, project FROM sessions WHERE NOT (library = ? AND event = ?)"
+            run(nearby + " AND start >= ? AND start <= ? ORDER BY start LIMIT 1",
+                [unknown.library, unknown.event, row.end - 1, row.end + gap]) { s in
+                target = FCPContext(library: self.text(s, 0) ?? "", event: self.text(s, 1) ?? "", project: self.text(s, 2))
+            }
+            if target == nil {
+                run(nearby + " AND end <= ? AND end >= ? ORDER BY end DESC LIMIT 1",
+                    [unknown.library, unknown.event, row.start + 1, row.start - gap]) { s in
+                    target = FCPContext(library: self.text(s, 0) ?? "", event: self.text(s, 1) ?? "", project: self.text(s, 2))
+                }
+            }
+            if let target {
+                run("UPDATE sessions SET library = ?, event = ?, project = ? WHERE id = ?",
+                    [target.library, target.event, target.project, row.id])
+            } else {
+                run("DELETE FROM sessions WHERE id = ?", [row.id])
+            }
+        }
+        run("DELETE FROM event_clients WHERE library = ? AND event = ?", [unknown.library, unknown.event])
+        run("DELETE FROM clients WHERE name = ? AND NOT EXISTS (SELECT 1 FROM event_clients WHERE client = ?)", [unknown.event, unknown.event])
+        exec("COMMIT")
+        if !rows.isEmpty { NSLog("FCPTimeTracker: reassigned or removed \(rows.count) 'Unknown event' pieces") }
     }
 
     // MARK: - SQLite helpers
