@@ -67,48 +67,77 @@ extension Color {
     static func hex(_ value: UInt32) -> Color { Color(nsColor: NSColor(hex: value)) }
 }
 
-/// Soft UI on one surface: white in light mode, charcoal in dark mode.
-/// Panels are pressed out of the surface (raised) or into it (sunken)
-/// with a highlight and a shadow instead of borders. The accent and event
-/// colours are the "colour blocks" palette, the same in both modes.
+/// Glass look: frosted, see-through panels over soft colour blobs.
+/// Light mode is "Aurora" (blue, aqua and violet blobs on pale blue);
+/// dark mode is "Night Glass" (magenta, violet and teal blobs on near-black).
 enum Theme {
-    /// The one surface everything sits on.
-    static let surface = Color.themed(dark: 0x1E2028, light: 0xECEEF2)
-    /// Light edge of a raised panel (top left).
-    static let highlight = Color.themed(dark: 0x2B2D35, light: 0xFFFFFF)
-    /// Dark edge of a raised panel (bottom right).
-    static let shadow = Color.themed(dark: 0x0D0E12, light: 0xBDC0C8)
+    /// Base colour under the blobs.
+    static let surface = Color.themed(dark: 0x12101A, light: 0xEEF4FB)
+    /// Frosted panel tint and its bright edge.
+    static let glass = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 1, alpha: 0.42)
+    })
+    static let glassEdge = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 1, alpha: 0.75)
+    })
+    /// Slightly clearer or smokier well inside a panel (tracks, chart area).
+    static let well = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 0, alpha: 0.2) : NSColor(white: 1, alpha: 0.5)
+    })
+    /// The chosen segment of a switch.
+    static let chip = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 1, alpha: 0.92)
+    })
+    static let panelShadow = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 0, alpha: 0.45) : NSColor(srgbRed: 0.2, green: 0.3, blue: 0.5, alpha: 0.14)
+    })
+    /// Blob colours, back to front.
+    static let blobs: [Color] = [
+        .themed(dark: 0xB02E7A, light: 0x7FB8FF),
+        .themed(dark: 0x5A2FC0, light: 0xB9A4FF),
+        .themed(dark: 0x1F8FA0, light: 0x8FF0E0),
+        .themed(dark: 0x7A2F9A, light: 0xC9E4FF),
+    ]
 
     static let window = surface
-    static let sidebar = surface
+    static let sidebar = Color.clear
     static let popover = surface
-    static let card = surface
-    static let raised = surface
-    static let line = Color.themed(dark: 0x2C2F38, light: 0xD9DCE3)
-    static let grid = Color.themed(dark: 0x30333D, light: 0xD2D5DC)
+    static let card = glass
+    static let raised = glass
+    static let line = glassEdge
+    static let grid = Color.themed(dark: 0x3A3350, light: 0xC9D3E3)
 
-    static let text = Color.themed(dark: 0xECEEF3, light: 0x22252D)
-    static let text2 = Color.themed(dark: 0xC5CAD3, light: 0x3A3F4B)
-    static let muted = Color.themed(dark: 0x9BA1AE, light: 0x5D6472)
-    static let faint = Color.themed(dark: 0x8A90A0, light: 0x646B78)
+    static let text = Color.themed(dark: 0xF3EEF8, light: 0x1F2A44)
+    static let text2 = Color.themed(dark: 0xD6CDE3, light: 0x3A4763)
+    static let muted = Color.themed(dark: 0xB9AECB, light: 0x55627E)
+    static let faint = Color.themed(dark: 0x9A8FAE, light: 0x66728C)
 
-    // Colour blocks palette
-    static let blue = Color.hex(0x037CC1)
-    static let orange = Color.hex(0xFB8700)
-    static let pink = Color.hex(0xFB4673)
-    static let red = Color.hex(0xF73710)
-    static let yellow = Color.hex(0xFAC400)
-    static let green = Color.hex(0x018E64)
+    /// Navy in light mode, pale lilac in dark mode.
+    static let accent = Color.themed(dark: 0xD9CCF0, light: 0x2B3A80)
+    static let accentGradient = LinearGradient(
+        colors: [.themed(dark: 0xF3EEF8, light: 0x1F2A5C), .themed(dark: 0xD9CCF0, light: 0x3B4FA0)],
+        startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let onAccent = Color.themed(dark: 0x1A1424, light: 0xFFFFFF)
+    static let money = Color.themed(dark: 0x5FF0B8, light: 0x13987A)
+    static let live = money
+    static let warning = Color.themed(dark: 0xFFC46A, light: 0xD9900A)
+    static let danger = Color.themed(dark: 0xFF7A9A, light: 0xD93B63)
 
-    static let accent = blue
-    static let onAccent = Color.white
-    static let money = green
-    static let live = green
-    static let warning = yellow
-    static let danger = red
+    // Event and task colours (the deep end of each gradient).
+    static let pink = Color.hex(0xF2557E)
+    static let blue = Color.themed(dark: 0x5B7CFA, light: 0x2FA8E0)
+    static let violet = Color.themed(dark: 0x9A5BF0, light: 0x7B5CF0)
+    static let amber = Color.themed(dark: 0xFF9A4A, light: 0xFFB03A)
+    static let mint = Color.themed(dark: 0x2FBF9A, light: 0x22B98A)
+    static let slate = Color.themed(dark: 0x8E86A0, light: 0x8E98AD)
 
     /// Colours handed out to events (and clients) by name.
-    static let eventPalette: [Color] = [red, blue, pink, yellow, green, orange]
+    static let eventPalette: [Color] = [pink, blue, violet, amber, mint, slate]
 
     /// A steady colour per name, so an event keeps its colour everywhere.
     static func eventColor(_ name: String) -> Color {
@@ -116,7 +145,37 @@ enum Theme {
         return eventPalette[Int(h % UInt32(eventPalette.count))]
     }
 
-    static let unclassified = Color.themed(dark: 0x8E96A8, light: 0x8A90A0)
+    /// Bar fill: lighter at the top, full colour at the bottom.
+    static func barGradient(_ color: Color) -> LinearGradient {
+        LinearGradient(colors: [color.opacity(0.62), color], startPoint: .top, endPoint: .bottom)
+    }
+
+    static let unclassified = Color.themed(dark: 0x8E86A0, light: 0x8A90A0)
+}
+
+/// Soft colour blobs behind the glass.
+struct GlassBackground: View {
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height, d = max(w, h)
+            ZStack {
+                Theme.surface
+                blob(Theme.blobs[0], size: d * 0.75).position(x: w * 0.15, y: h * 0.1)
+                blob(Theme.blobs[1], size: d * 0.7).position(x: w * 0.88, y: h * 0.08)
+                blob(Theme.blobs[2], size: d * 0.7).position(x: w * 0.6, y: h * 0.6)
+                blob(Theme.blobs[3], size: d * 0.8).position(x: w * 0.08, y: h * 0.92)
+                blob(Theme.blobs[0], size: d * 0.6).position(x: w * 0.95, y: h * 0.95)
+            }
+            .clipped()
+        }
+    }
+
+    private func blob(_ color: Color, size: CGFloat) -> some View {
+        Circle()
+            .fill(RadialGradient(colors: [color, color.opacity(0)], center: .center,
+                                 startRadius: 0, endRadius: size / 2))
+            .frame(width: size, height: size)
+    }
 }
 
 // MARK: - Fonts (DM Sans for text, Outfit for numbers)
@@ -160,91 +219,73 @@ enum AppFont {
 // MARK: - Shared pieces
 
 extension View {
-    /// Pressed out of the surface: a highlight top left, a shadow bottom right.
+    /// A frosted glass panel with a bright edge and a soft shadow.
     func raisedSurface(cornerRadius: CGFloat, depth: CGFloat = 1) -> some View {
-        background(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(Theme.surface)
-                .shadow(color: Theme.highlight, radius: 7 * depth, x: -5 * depth, y: -5 * depth)
-                .shadow(color: Theme.shadow, radius: 8 * depth, x: 6 * depth, y: 6 * depth)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return background(
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.fill(Theme.glass))
+                .overlay(shape.strokeBorder(Theme.glassEdge, lineWidth: 1))
+                .shadow(color: Theme.panelShadow, radius: 22 * depth, x: 0, y: 12 * depth)
         )
     }
 
-    /// Pressed into the surface: shadow inside the top left, light inside the bottom right.
+    /// A clearer well inside a glass panel (tracks, tiles, chart area).
     func sunkenSurface(cornerRadius: CGFloat) -> some View {
         background(SunkenShape(cornerRadius: cornerRadius))
     }
 
-    /// The raised panel used for every section of the Reports window.
+    /// The glass panel used for every section of the Reports window.
     func card(padding: CGFloat = 16) -> some View {
         self
             .padding(padding)
-            .raisedSurface(cornerRadius: 18)
+            .raisedSurface(cornerRadius: 22)
     }
 }
 
-/// A rounded rectangle that looks pressed into the surface.
+/// A well inside a glass panel.
 struct SunkenShape: View {
     let cornerRadius: CGFloat
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        shape
-            .fill(Theme.surface)
-            .overlay(
-                shape.stroke(Theme.shadow, lineWidth: 6)
-                    .blur(radius: 4)
-                    .offset(x: 2, y: 2)
-                    .clipShape(shape)
-            )
-            .overlay(
-                shape.stroke(Theme.highlight, lineWidth: 6)
-                    .blur(radius: 4)
-                    .offset(x: -2, y: -2)
-                    .clipShape(shape)
-            )
+        shape.fill(Theme.well)
+            .overlay(shape.strokeBorder(Theme.glassEdge, lineWidth: 1))
     }
 }
 
-/// Filled blue button ("Open Reports", "Add Time…").
+/// Pill button in the accent gradient ("Open Reports", "Add Time…").
 struct AccentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(AppFont.text(13, .bold))
             .foregroundStyle(Theme.onAccent)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 9)
             .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Theme.accent)
-                    .shadow(color: Theme.highlight, radius: 4, x: -3, y: -3)
-                    .shadow(color: Theme.shadow, radius: 5, x: 3, y: 4)
+                Capsule().fill(Theme.accentGradient)
+                    .shadow(color: Theme.panelShadow, radius: 10, x: 0, y: 6)
             )
             .opacity(configuration.isPressed ? 0.85 : 1)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
     }
 }
 
-/// Raised surface-coloured button ("Export CSV", "Quit"); sinks when pressed.
+/// Glass pill button ("Export CSV", "Quit").
 struct SoftButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(AppFont.text(13, .semibold))
             .foregroundStyle(Theme.text)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            .background {
-                if configuration.isPressed {
-                    SunkenShape(cornerRadius: 11)
-                } else {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Theme.surface)
-                        .shadow(color: Theme.highlight, radius: 4, x: -3, y: -3)
-                        .shadow(color: Theme.shadow, radius: 5, x: 3, y: 4)
-                }
-            }
-            .contentShape(Rectangle())
+            .background(
+                Capsule().fill(configuration.isPressed ? Theme.well : Theme.chip)
+                    .overlay(Capsule().strokeBorder(Theme.glassEdge, lineWidth: 1))
+                    .shadow(color: Theme.panelShadow, radius: 6, x: 0, y: 3)
+            )
+            .contentShape(Capsule())
     }
 }
 
@@ -269,7 +310,7 @@ struct IconButton: View {
     }
 }
 
-/// Two-option switch: a sunken track with the chosen option raised out of it.
+/// Two-option switch: a glass track with the chosen option as a bright chip.
 struct PillToggle: View {
     let left: String
     let right: String
@@ -281,22 +322,20 @@ struct PillToggle: View {
             segment(right, selected: isRight) { isRight = true }
         }
         .padding(4)
-        .sunkenSurface(cornerRadius: 12)
+        .background(Capsule().fill(Theme.well).overlay(Capsule().strokeBorder(Theme.glassEdge, lineWidth: 1)))
     }
 
     private func segment(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(AppFont.text(12, selected ? .bold : .semibold))
-                .foregroundStyle(selected ? Theme.accent : Theme.muted)
+                .foregroundStyle(selected ? Theme.text : Theme.muted)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
                 .background {
                     if selected {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(Theme.surface)
-                            .shadow(color: Theme.highlight, radius: 3, x: -2, y: -2)
-                            .shadow(color: Theme.shadow, radius: 4, x: 2, y: 3)
+                        Capsule().fill(Theme.chip)
+                            .shadow(color: Theme.panelShadow, radius: 5, x: 0, y: 2)
                     }
                 }
                 .contentShape(Rectangle())

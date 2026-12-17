@@ -47,10 +47,9 @@ doesn't show up, allow the app to access removable volumes when macOS asks.
 
 ## Look and appearance
 
-The app uses a soft UI look: panels are raised out of, or pressed into, one
-surface, which is white in light mode and charcoal in dark mode. The accent is
-blue, and events use a "colour blocks" palette of red, blue, pink, yellow, green
-and orange. Choose **System**, **Light** or **Dark** at the bottom of the Reports
+The app uses a glass look: frosted, see-through panels over soft colour blobs.
+Light mode is "Aurora" (blue, aqua and violet) and dark mode is "Night Glass"
+(magenta, violet and teal on near-black). Choose **System**, **Light** or **Dark** at the bottom of the Reports
 sidebar or in **Reports › Settings**; System follows your Mac's setting.
 
 Text is set in DM Sans and numbers in Outfit, both under the SIL Open Font

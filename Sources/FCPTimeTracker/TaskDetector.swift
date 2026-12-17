@@ -20,11 +20,11 @@ enum TaskKind: String, CaseIterable, Identifiable {
     var color: Color {
         switch self {
         case .cutting: return Theme.blue
-        case .colour: return Theme.red
-        case .audio: return Theme.green
-        case .captions: return Theme.yellow
-        case .effects: return Theme.pink
-        case .export: return Theme.orange
+        case .colour: return Theme.pink
+        case .audio: return Theme.mint
+        case .captions: return Theme.amber
+        case .effects: return Theme.violet
+        case .export: return Theme.slate
         }
     }
 

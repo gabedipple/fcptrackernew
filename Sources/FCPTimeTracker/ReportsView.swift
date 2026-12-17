@@ -60,7 +60,8 @@ struct ReportsView: View {
             .padding(.top, 6)
             .frame(width: 210)
             .frame(maxHeight: .infinity)
-            .background(Theme.sidebar)
+            .raisedSurface(cornerRadius: 22, depth: 0.6)
+            .padding(12)
 
             Group {
                 switch tab {
@@ -72,8 +73,8 @@ struct ReportsView: View {
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Theme.window)
         }
+        .background(GlassBackground().ignoresSafeArea())
         .font(AppFont.text(13))
         .foregroundStyle(Theme.text)
         .tint(Theme.accent)
@@ -239,11 +240,11 @@ struct SummaryView: View {
                         y: .value("Time", point.hours),
                         width: .ratio(0.62)
                     )
-                    .cornerRadius(7)
+                    .cornerRadius(8)
                     .foregroundStyle(by: .value(chartByTask ? "Task" : "Event", point.event))
                 }
                 .chartXScale(domain: report.chartColumns)
-                .chartForegroundStyleScale(domain: domain, range: colors)
+                .chartForegroundStyleScale(domain: domain, range: colors.map(Theme.barGradient))
                 .chartYScale(domain: 0...max(1, maxHours.rounded(.up)))
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .stride(by: 1)) { value in
