@@ -1,0 +1,153 @@
+import AppKit
+import CoreGraphics
+
+/// Polls every few seconds. Time counts only while Final Cut Pro is the
+/// frontmost app and you've touched the keyboard or mouse recently.
+@MainActor
+final class Tracker: ObservableObject {
+    static let shared = Tracker()
+
+    enum Status: Equatable {
+        case notRunning, inBackground, idle, paused, tracking
+
+        var label: String {
+            switch self {
+            case .notRunning: return "Final Cut Pro isn't open"
+            case .inBackground: return "Final Cut Pro isn't in front"
+            case .idle: return "Idle"
+            case .paused: return "Paused"
+            case .tracking: return "Tracking"
+            }
+        }
+    }
+
+    @Published private(set) var status: Status = .notRunning
+    @Published private(set) var context: FCPContext?
+    @Published private(set) var sessionStart: Date?
+    @Published private(set) var diagnostics = ""
+    @Published var paused: Bool = UserDefaults.standard.bool(forKey: "paused") {
+        didSet {
+            UserDefaults.standard.set(paused, forKey: "paused")
+            tick()
+        }
+    }
+
+    /// Minutes without keyboard or mouse input before tracking stops. Default 5.
+    var idleThreshold: TimeInterval {
+        let minutes = UserDefaults.standard.double(forKey: "idleMinutes")
+        return (minutes > 0 ? minutes : 5) * 60
+    }
+
+    let tickInterval: TimeInterval = 5
+    private let scanInterval: TimeInterval = 10
+
+    private let store = Store.shared
+    private let detector = FCPDetector()
+    private var timer: Timer?
+    private var started = false
+    private var sessionID: Int64?
+    private var sessionContext: FCPContext?
+    private var lastTrackedTick: Date?
+    private var lastScan = Date.distantPast
+
+    func start() {
+        guard !started else { return }
+        started = true
+        timer = Timer.scheduledTimer(withTimeInterval: tickInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.closeSession() }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeSession() }
+        }
+        tick()
+    }
+
+    /// Re-scan Final Cut's libraries right now (used by the diagnostics panel).
+    func rescan() {
+        lastScan = .distantPast
+        tick()
+    }
+
+    func tick() {
+        let now = Date()
+
+        guard FCPDetector.runningFinalCut() != nil else {
+            closeSession()
+            context = nil
+            status = .notRunning
+            diagnostics = detector.diagnostics
+            return
+        }
+
+        if now.timeIntervalSince(lastScan) >= scanInterval || context == nil {
+            context = detector.refresh()
+            diagnostics = detector.diagnostics
+            lastScan = now
+        }
+
+        if paused {
+            closeSession()
+            status = .paused
+            return
+        }
+
+        guard FCPDetector.isFinalCut(NSWorkspace.shared.frontmostApplication) else {
+            closeSession()
+            status = .inBackground
+            return
+        }
+
+        let idle = Self.secondsSinceLastInput()
+        if idle >= idleThreshold {
+            // Don't bill the idle stretch: end the session at the last input.
+            closeSession(endingAt: now.addingTimeInterval(-idle))
+            status = .idle
+            return
+        }
+
+        status = .tracking
+        let ctx = context ?? .unknown
+        let contiguous = lastTrackedTick.map { now.timeIntervalSince($0) < tickInterval * 4 } ?? false
+
+        if let id = sessionID, sessionContext == ctx, contiguous {
+            store.updateSessionEnd(id: id, end: now)
+        } else {
+            // Switching projects: hand over seamlessly at the previous tick.
+            let startAt = (contiguous && sessionID != nil) ? (lastTrackedTick ?? now) : now
+            closeSession()
+            sessionID = store.insertSession(start: startAt, end: now, context: ctx)
+            sessionContext = ctx
+            sessionStart = startAt
+        }
+        lastTrackedTick = now
+    }
+
+    private func closeSession(endingAt end: Date? = nil) {
+        if let id = sessionID, let end, let start = sessionStart {
+            if end <= start {
+                store.deleteSessions(ids: [id])
+            } else if let last = lastTrackedTick, end < last {
+                store.updateSessionEnd(id: id, end: end)
+            }
+        }
+        sessionID = nil
+        sessionContext = nil
+        sessionStart = nil
+        lastTrackedTick = nil
+    }
+
+    static func secondsSinceLastInput() -> TimeInterval {
+        // kCGAnyInputEventType
+        guard let any = CGEventType(rawValue: ~0) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
+    }
+}

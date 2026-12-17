@@ -1,0 +1,51 @@
+import SwiftUI
+
+@main
+struct FCPTimeTrackerApp: App {
+    @StateObject private var tracker = Tracker.shared
+    @StateObject private var store = Store.shared
+
+    init() {
+        Tracker.shared.start()
+    }
+
+    var body: some Scene {
+        MenuBarExtra {
+            MenuView()
+                .environmentObject(tracker)
+                .environmentObject(store)
+        } label: {
+            MenuBarLabel()
+                .environmentObject(tracker)
+                .environmentObject(store)
+        }
+        .menuBarExtraStyle(.window)
+
+        Window("Final Cut Time Reports", id: "reports") {
+            ReportsView()
+                .environmentObject(tracker)
+                .environmentObject(store)
+                .frame(minWidth: 820, minHeight: 560)
+        }
+        .defaultSize(width: 980, height: 680)
+    }
+}
+
+/// Clock icon in the menu bar, plus today's total while tracking.
+struct MenuBarLabel: View {
+    @EnvironmentObject var tracker: Tracker
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        if tracker.status == .tracking {
+            let today = Calendar.current.dateInterval(of: .day, for: Date())!
+            let total = store.sessions(from: today.start, to: today.end).reduce(0.0) {
+                $0 + min($1.end, today.end).timeIntervalSince(max($1.start, today.start))
+            }
+            Image(systemName: "record.circle")
+            Text(Fmt.hm(total))
+        } else {
+            Image(systemName: tracker.status == .paused ? "pause.circle" : "clock")
+        }
+    }
+}

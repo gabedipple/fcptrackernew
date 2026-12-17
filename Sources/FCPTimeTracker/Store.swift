@@ -1,0 +1,180 @@
+import Foundation
+import SQLite3
+
+private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+/// Local SQLite storage for tracked sessions, event-to-client mapping and client rates.
+/// Lives in ~/Library/Application Support/FCPTimeTracker/tracker.sqlite.
+final class Store: ObservableObject {
+    static let shared = Store()
+
+    /// Bumped on every write so SwiftUI views refresh.
+    @Published private(set) var revision = 0
+
+    let databaseURL: URL
+    private var db: OpaquePointer?
+
+    private init() {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("FCPTimeTracker", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        databaseURL = dir.appendingPathComponent("tracker.sqlite")
+        if sqlite3_open(databaseURL.path, &db) != SQLITE_OK {
+            NSLog("FCPTimeTracker: could not open database at \(databaseURL.path)")
+        }
+        exec("PRAGMA journal_mode=WAL;")
+        exec("""
+        CREATE TABLE IF NOT EXISTS sessions(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            start REAL NOT NULL,
+            end REAL NOT NULL,
+            library TEXT NOT NULL,
+            event TEXT NOT NULL,
+            project TEXT,
+            manual INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS sessions_start ON sessions(start);
+        CREATE TABLE IF NOT EXISTS event_clients(
+            library TEXT NOT NULL,
+            event TEXT NOT NULL,
+            client TEXT NOT NULL,
+            PRIMARY KEY(library, event)
+        );
+        CREATE TABLE IF NOT EXISTS clients(
+            name TEXT PRIMARY KEY,
+            rate REAL NOT NULL DEFAULT 0
+        );
+        """)
+    }
+
+    // MARK: - SQLite helpers
+
+    @discardableResult
+    private func exec(_ sql: String) -> Bool {
+        sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK
+    }
+
+    private func run(_ sql: String, _ args: [Any?] = [], row: ((OpaquePointer) -> Void)? = nil) {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            NSLog("FCPTimeTracker SQL error: \(String(cString: sqlite3_errmsg(db)))")
+            return
+        }
+        defer { sqlite3_finalize(stmt) }
+        for (i, arg) in args.enumerated() {
+            let idx = Int32(i + 1)
+            switch arg {
+            case let v as Double: sqlite3_bind_double(stmt, idx, v)
+            case let v as Int64: sqlite3_bind_int64(stmt, idx, v)
+            case let v as Int: sqlite3_bind_int64(stmt, idx, Int64(v))
+            case let v as String: sqlite3_bind_text(stmt, idx, v, -1, SQLITE_TRANSIENT)
+            default: sqlite3_bind_null(stmt, idx)
+            }
+        }
+        while sqlite3_step(stmt) == SQLITE_ROW { row?(stmt) }
+    }
+
+    private func text(_ stmt: OpaquePointer, _ col: Int32) -> String? {
+        guard let c = sqlite3_column_text(stmt, col) else { return nil }
+        return String(cString: c)
+    }
+
+    private func changed() {
+        if Thread.isMainThread { revision &+= 1 } else { DispatchQueue.main.async { self.revision &+= 1 } }
+    }
+
+    // MARK: - Sessions
+
+    @discardableResult
+    func insertSession(start: Date, end: Date, context: FCPContext, manual: Bool = false) -> Int64 {
+        run("INSERT INTO sessions(start, end, library, event, project, manual) VALUES(?,?,?,?,?,?)",
+            [start.timeIntervalSince1970, end.timeIntervalSince1970,
+             context.library, context.event, context.project, manual ? 1 : 0])
+        let id = sqlite3_last_insert_rowid(db)
+        changed()
+        return id
+    }
+
+    func updateSessionEnd(id: Int64, end: Date) {
+        run("UPDATE sessions SET end = ? WHERE id = ?", [end.timeIntervalSince1970, id])
+        changed()
+    }
+
+    func deleteSessions(ids: [Int64]) {
+        for id in ids { run("DELETE FROM sessions WHERE id = ?", [id]) }
+        changed()
+    }
+
+    /// Sessions that overlap [from, to), oldest first.
+    func sessions(from: Date, to: Date) -> [Session] {
+        var out: [Session] = []
+        run("SELECT id, start, end, library, event, project, manual FROM sessions WHERE start < ? AND end > ? ORDER BY start",
+            [to.timeIntervalSince1970, from.timeIntervalSince1970]) { s in
+            out.append(Session(
+                id: sqlite3_column_int64(s, 0),
+                start: Date(timeIntervalSince1970: sqlite3_column_double(s, 1)),
+                end: Date(timeIntervalSince1970: sqlite3_column_double(s, 2)),
+                context: FCPContext(library: self.text(s, 3) ?? "", event: self.text(s, 4) ?? "", project: self.text(s, 5)),
+                manual: sqlite3_column_int(s, 6) != 0))
+        }
+        return out
+    }
+
+    // MARK: - Clients
+
+    /// Every library/event pair that has tracked time or a client assigned.
+    func knownEvents() -> [EventKey] {
+        var out: [EventKey] = []
+        run("SELECT library, event FROM sessions UNION SELECT library, event FROM event_clients ORDER BY 2, 1") { s in
+            out.append(EventKey(library: self.text(s, 0) ?? "", event: self.text(s, 1) ?? ""))
+        }
+        return out
+    }
+
+    func clientMap() -> [EventKey: String] {
+        var out: [EventKey: String] = [:]
+        run("SELECT library, event, client FROM event_clients") { s in
+            out[EventKey(library: self.text(s, 0) ?? "", event: self.text(s, 1) ?? "")] = self.text(s, 2) ?? ""
+        }
+        return out
+    }
+
+    /// The client an event bills to. Unassigned events bill to a client named after the event.
+    func clientName(for key: EventKey, map: [EventKey: String]? = nil) -> String {
+        let m = map ?? clientMap()
+        if let c = m[key], !c.isEmpty { return c }
+        return key.event
+    }
+
+    func setClient(_ name: String, for key: EventKey) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            run("DELETE FROM event_clients WHERE library = ? AND event = ?", [key.library, key.event])
+        } else {
+            run("INSERT INTO event_clients(library, event, client) VALUES(?,?,?) ON CONFLICT(library, event) DO UPDATE SET client = excluded.client",
+                [key.library, key.event, trimmed])
+        }
+        changed()
+    }
+
+    func rates() -> [String: Double] {
+        var out: [String: Double] = [:]
+        run("SELECT name, rate FROM clients") { s in
+            out[self.text(s, 0) ?? ""] = sqlite3_column_double(s, 1)
+        }
+        return out
+    }
+
+    func setRate(_ rate: Double, for client: String) {
+        run("INSERT INTO clients(name, rate) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET rate = excluded.rate", [client, rate])
+        changed()
+    }
+
+    /// Every client name in use, sorted.
+    func allClientNames() -> [String] {
+        let map = clientMap()
+        var names = Set(knownEvents().map { clientName(for: $0, map: map) })
+        names.formUnion(rates().keys)
+        return names.filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+}
