@@ -171,11 +171,12 @@ struct WindowBlur: NSViewRepresentable {
     }
 }
 
-/// See-through window background: the blurred desktop, with a faint wash of
-/// the theme's colour blobs on top so the glass keeps its tint.
+/// See-through window background: the blurred desktop. A wash of the theme's
+/// colour blobs can be laid on top with `tint`; it's off by default.
 struct GlassBackground: View {
     var material: NSVisualEffectView.Material = .underWindowBackground
-    var tint: Double = 0.3
+    /// Strength of the colour-blob wash (0 = plain blur).
+    var tint: Double = 0
 
     var body: some View {
         ZStack {
