@@ -39,11 +39,64 @@ struct ReportNode: Identifiable {
     var children: [ReportNode]?
 }
 
+/// One event's share of one chart column (a day, or a month for long ranges).
 struct ChartPoint: Identifiable {
     let id = UUID()
-    let bucket: Date
-    let client: String
+    let column: String
+    let event: String
     let hours: Double
+}
+
+/// A stretch of Final Cut work: tracked pieces with breaks no longer than
+/// the "combine" gap in Settings. Time added by hand is its own session.
+struct WorkSession: Identifiable {
+    let pieces: [Session]
+    var id: Int64 { pieces[0].id }
+    var start: Date { pieces.map(\.start).min()! }
+    var end: Date { pieces.map(\.end).max()! }
+    var seconds: Double { pieces.reduce(0) { $0 + $1.duration } }
+    var manual: Bool { pieces.allSatisfy(\.manual) }
+    var tree: [WorkNode] { WorkNode.tree(pieces) }
+
+    /// Groups sessions (any order) into work sessions, newest first.
+    static func group(_ sessions: [Session], maxGap: TimeInterval) -> [WorkSession] {
+        var out: [WorkSession] = []
+        var current: [Session] = []
+        var currentEnd = Date.distantPast
+        for s in sessions.filter({ !$0.manual }).sorted(by: { $0.start < $1.start }) {
+            if !current.isEmpty, s.start.timeIntervalSince(currentEnd) > maxGap {
+                out.append(WorkSession(pieces: current))
+                current = []
+            }
+            current.append(s)
+            currentEnd = max(currentEnd, s.end)
+        }
+        if !current.isEmpty { out.append(WorkSession(pieces: current)) }
+        out += sessions.filter(\.manual).map { WorkSession(pieces: [$0]) }
+        return out.sorted { $0.start > $1.start }
+    }
+}
+
+/// Event › project totals inside a work session.
+struct WorkNode: Identifiable {
+    let id: String
+    let name: String
+    let seconds: Double
+    let sessionIDs: [Int64]
+    var children: [WorkNode]?
+
+    static func tree(_ pieces: [Session]) -> [WorkNode] {
+        let byEvent = Dictionary(grouping: pieces) { $0.context.eventKey }
+        return byEvent.map { key, list in
+            let byProject = Dictionary(grouping: list) { $0.context.displayProject }
+            let projects = byProject.map { name, ps in
+                WorkNode(id: key.id + "/" + name, name: name, seconds: ps.reduce(0) { $0 + $1.duration },
+                         sessionIDs: ps.map(\.id), children: nil)
+            }.sorted { $0.seconds > $1.seconds }
+            return WorkNode(id: key.id, name: key.event, seconds: list.reduce(0) { $0 + $1.duration },
+                            sessionIDs: list.map(\.id), children: projects)
+        }.sorted { $0.seconds > $1.seconds }
+    }
 }
 
 /// Totals for a date range, grouped client → event → project.
@@ -52,7 +105,8 @@ struct Report {
     let sessions: [Session]          // clipped to the interval
     let tree: [ReportNode]
     let chart: [ChartPoint]
-    let chartUnit: Calendar.Component
+    /// Every column in order, including empty days.
+    let chartColumns: [String]
     let totalSeconds: Double
     let totalAmount: Double
     let clientMap: [EventKey: String]
@@ -72,12 +126,24 @@ struct Report {
         }
         sessions = clipped
 
+        // One column per day (per month for ranges over two months), every
+        // one shown even when empty.
         let unit: Calendar.Component = interval.duration > 62 * 86400 ? .month : .day
-        chartUnit = unit
+        let labelFormat = DateFormatter()
+        let days = interval.duration / 86400
+        labelFormat.setLocalizedDateFormatFromTemplate(unit == .month ? (days <= 366 ? "MMM" : "MMM yy") : (days <= 7 ? "EEE d" : (days <= 31 ? "d" : "MMM d")))
+        var columnStarts: [Date] = []
+        var c = cal.dateInterval(of: unit, for: interval.start)!.start
+        while c < interval.end {
+            columnStarts.append(c)
+            c = cal.date(byAdding: unit, value: 1, to: c)!
+        }
+        let label = { (d: Date) in labelFormat.string(from: d) }
+        chartColumns = columnStarts.map(label)
 
         // client -> event key -> project -> seconds
         var grouped: [String: [EventKey: [String: Double]]] = [:]
-        var buckets: [String: [Date: Double]] = [:]
+        var buckets: [String: [Date: Double]] = [:]   // event -> column start -> seconds
         for s in clipped {
             let client = store.clientName(for: s.context.eventKey, map: map)
             grouped[client, default: [:]][s.context.eventKey, default: [:]][s.context.displayProject, default: 0] += s.duration
@@ -87,7 +153,7 @@ struct Report {
             while cursor < s.end {
                 let bucket = cal.dateInterval(of: unit, for: cursor)!
                 let next = min(bucket.end, s.end)
-                buckets[client, default: [:]][bucket.start, default: 0] += next.timeIntervalSince(cursor)
+                buckets[s.context.event, default: [:]][bucket.start, default: 0] += next.timeIntervalSince(cursor)
                 cursor = next
             }
         }
@@ -107,9 +173,9 @@ struct Report {
                               seconds: eventNodes.reduce(0) { $0 + $1.seconds }, rate: rate, children: eventNodes)
         }.sorted { $0.seconds > $1.seconds }
 
-        chart = buckets.flatMap { client, days in
-            days.map { ChartPoint(bucket: $0.key, client: client, hours: $0.value / 3600) }
-        }.sorted { $0.bucket < $1.bucket }
+        chart = buckets.flatMap { event, days in
+            days.map { ChartPoint(column: label($0.key), event: event, hours: $0.value / 3600) }
+        }.sorted { $0.event < $1.event }
 
         totalSeconds = tree.reduce(0) { $0 + $1.seconds }
         totalAmount = tree.reduce(0) { $0 + $1.amount }
@@ -126,30 +192,35 @@ struct Report {
     }
 
     var summaryCSV: String {
-        var lines = [Self.csv(["Client", "Event", "Library", "Project", "Hours", "Rate", "Amount"])]
+        var lines = [Self.csv(["Client", "Event", "Library", "Project", "Time (H:MM)", "Rate", "Amount"])]
         for client in tree {
             for event in client.children ?? [] {
                 let library = event.library
                 for project in event.children ?? [] {
                     lines.append(Self.csv([client.name, event.name, library, project.name,
-                                           Fmt.decimalHours(project.seconds),
+                                           Fmt.hm(project.seconds),
                                            String(format: "%.2f", project.rate),
                                            String(format: "%.2f", project.amount)]))
                 }
             }
         }
-        lines.append(Self.csv(["Total", "", "", "", Fmt.decimalHours(totalSeconds), "", String(format: "%.2f", totalAmount)]))
+        lines.append(Self.csv(["Total", "", "", "", Fmt.hm(totalSeconds), "", String(format: "%.2f", totalAmount)]))
         return lines.joined(separator: "\n") + "\n"
     }
 
-    func sessionsCSV(store: Store) -> String {
-        var lines = [Self.csv(["Date", "Start", "End", "Hours", "Client", "Library", "Event", "Project", "Manual"])]
-        for s in sessions {
-            lines.append(Self.csv([
-                Fmt.isoDay.string(from: s.start), Fmt.isoTime.string(from: s.start), Fmt.isoTime.string(from: s.end),
-                Fmt.decimalHours(s.duration), store.clientName(for: s.context.eventKey, map: clientMap),
-                s.context.library, s.context.event, s.context.displayProject, s.manual ? "yes" : "",
-            ]))
+    /// One line per work session and project: date, session start/end,
+    /// and the time spent on each project in it.
+    func sessionsCSV(store: Store, maxGap: TimeInterval) -> String {
+        var lines = [Self.csv(["Date", "Session start", "Session end", "Client", "Library", "Event", "Project", "Time (H:MM)", "Manual"])]
+        for w in WorkSession.group(sessions, maxGap: maxGap).reversed() {
+            let byProject = Dictionary(grouping: w.pieces) { $0.context }
+            for (ctx, ps) in byProject.sorted(by: { ($0.key.event, $0.key.displayProject) < ($1.key.event, $1.key.displayProject) }) {
+                lines.append(Self.csv([
+                    Fmt.isoDay.string(from: w.start), Fmt.hmClock.string(from: w.start), Fmt.hmClock.string(from: w.end),
+                    store.clientName(for: ctx.eventKey, map: clientMap), ctx.library, ctx.event, ctx.displayProject,
+                    Fmt.hm(ps.reduce(0) { $0 + $1.duration }), w.manual ? "yes" : "",
+                ]))
+            }
         }
         return lines.joined(separator: "\n") + "\n"
     }

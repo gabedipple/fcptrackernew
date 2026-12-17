@@ -42,6 +42,7 @@ struct SummaryView: View {
     @AppStorage("summaryRange") private var preset: RangePreset = .thisWeek
     @State private var customStart = Calendar.current.date(byAdding: .day, value: -30, to: Date())!
     @State private var customEnd = Date()
+    @AppStorage("sessionGapMinutes") private var sessionGapMinutes: Double = 15
 
     var body: some View {
         let interval = preset.interval(customStart: customStart, customEnd: customEnd)
@@ -56,14 +57,14 @@ struct SummaryView: View {
                         save(report.summaryCSV, name: "Final Cut time summary \(rangeName(interval)).csv")
                     }
                     Button("Every session…") {
-                        save(report.sessionsCSV(store: store), name: "Final Cut sessions \(rangeName(interval)).csv")
+                        save(report.sessionsCSV(store: store, maxGap: sessionGapMinutes * 60), name: "Final Cut sessions \(rangeName(interval)).csv")
                     }
                 }
                 .fixedSize()
             }
 
             HStack(spacing: 12) {
-                StatTile(title: "Hours", value: Fmt.decimalHours(report.totalSeconds))
+                StatTile(title: "Time", value: Fmt.hm(report.totalSeconds))
                 StatTile(title: "Billable", value: Fmt.money(report.totalAmount))
                 StatTile(title: "Clients", value: "\(report.tree.count)")
                 StatTile(title: "Projects", value: "\(report.tree.flatMap { $0.children ?? [] }.flatMap { $0.children ?? [] }.count)")
@@ -74,22 +75,33 @@ struct SummaryView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 160)
             } else {
+                let maxHours = Self.maxColumnHours(report.chart)
                 Chart(report.chart) { point in
                     BarMark(
-                        x: .value("Date", point.bucket, unit: report.chartUnit),
-                        y: .value("Hours", point.hours)
+                        x: .value("Day", point.column),
+                        y: .value("Time", point.hours)
                     )
-                    .foregroundStyle(by: .value("Client", point.client))
+                    .foregroundStyle(by: .value("Event", point.event))
                 }
-                .chartYAxisLabel("Hours")
-                .frame(height: 180)
+                .chartXScale(domain: report.chartColumns)
+                .chartYScale(domain: 0...max(1, maxHours.rounded(.up)))
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .stride(by: 1)) { value in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let h = value.as(Double.self) { Text("\(Int(h)):00") }
+                        }
+                    }
+                }
+                .chartLegend(position: .bottom, alignment: .leading)
+                .frame(height: 220)
             }
 
             List {
                 HStack {
                     Text("Client › Event › Project").font(.caption.weight(.semibold))
                     Spacer()
-                    Text("Hours").font(.caption.weight(.semibold)).frame(width: 70, alignment: .trailing)
+                    Text("Time").font(.caption.weight(.semibold)).frame(width: 70, alignment: .trailing)
                     Text("Amount").font(.caption.weight(.semibold)).frame(width: 100, alignment: .trailing)
                 }
                 .foregroundStyle(.secondary)
@@ -100,7 +112,7 @@ struct SummaryView: View {
                             Text(detail).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text(Fmt.decimalHours(node.seconds)).monospacedDigit().frame(width: 70, alignment: .trailing)
+                        Text(Fmt.hm(node.seconds)).monospacedDigit().frame(width: 70, alignment: .trailing)
                         Text(node.rate > 0 ? Fmt.money(node.amount) : "–")
                             .monospacedDigit().frame(width: 100, alignment: .trailing)
                     }
@@ -108,6 +120,11 @@ struct SummaryView: View {
             }
             .listStyle(.inset(alternatesRowBackgrounds: true))
         }
+    }
+
+    /// Tallest stacked column, in hours, so the axis fits it.
+    private static func maxColumnHours(_ points: [ChartPoint]) -> Double {
+        Dictionary(grouping: points, by: \.column).values.map { $0.reduce(0) { $0 + $1.hours } }.max() ?? 0
     }
 
     private func rangeName(_ interval: DateInterval) -> String {
@@ -147,49 +164,102 @@ func save(_ text: String, name: String) {
 struct SessionsView: View {
     @EnvironmentObject var store: Store
     @AppStorage("sessionsRange") private var preset: RangePreset = .thisWeek
+    @AppStorage("sessionGapMinutes") private var sessionGapMinutes: Double = 15
     @State private var customStart = Calendar.current.date(byAdding: .day, value: -30, to: Date())!
     @State private var customEnd = Date()
-    @State private var selection = Set<Int64>()
     @State private var showingAdd = false
+    @State private var pendingDelete: (label: String, ids: [Int64])?
 
     var body: some View {
         let interval = preset.interval(customStart: customStart, customEnd: customEnd)
-        let map = store.clientMap()
-        let sessions = Array(store.sessions(from: interval.start, to: interval.end).reversed())
+        let work = WorkSession.group(store.sessions(from: interval.start, to: interval.end), maxGap: sessionGapMinutes * 60)
 
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 RangePicker(preset: $preset, customStart: $customStart, customEnd: $customEnd)
                 Spacer()
+                Text("Total \(Fmt.hm(work.reduce(0) { $0 + $1.seconds }))").monospacedDigit().foregroundStyle(.secondary)
                 Button("Add Time…") { showingAdd = true }
-                Button("Delete", role: .destructive) {
-                    store.deleteSessions(ids: Array(selection))
-                    selection.removeAll()
-                }
-                .disabled(selection.isEmpty)
             }
 
-            Table(sessions, selection: $selection) {
-                TableColumn("Date") { Text(Fmt.isoDay.string(from: $0.start)) }
-                    .width(min: 80, ideal: 90)
-                TableColumn("Start") { Text($0.start, style: .time) }
-                    .width(min: 60, ideal: 70)
-                TableColumn("End") { Text($0.end, style: .time) }
-                    .width(min: 60, ideal: 70)
-                TableColumn("Time") { s in
-                    Text(Fmt.hm(s.duration) + (s.manual ? " ✎" : "")).monospacedDigit()
+            if work.isEmpty {
+                Text("No sessions in this range.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(work) { w in
+                        DisclosureGroup {
+                            ForEach(w.tree) { event in
+                                DisclosureGroup {
+                                    ForEach(event.children ?? []) { project in
+                                        TimeRow(name: project.name, seconds: project.seconds)
+                                            .contextMenu { deleteButton("“\(project.name)” in this session", project.sessionIDs) }
+                                    }
+                                } label: {
+                                    TimeRow(name: event.name, seconds: event.seconds, bold: true)
+                                        .contextMenu { deleteButton("“\(event.name)” in this session", event.sessionIDs) }
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                Text(Self.sessionTitle(w))
+                                if w.manual {
+                                    Text("added by hand").font(.caption).foregroundStyle(.secondary)
+                                } else {
+                                    Text(w.tree.map(\.name).joined(separator: ", "))
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                Text(Fmt.hm(w.seconds)).font(.body.weight(.semibold)).monospacedDigit()
+                            }
+                            .contextMenu { deleteButton("this whole session", w.pieces.map(\.id)) }
+                        }
+                    }
                 }
-                .width(min: 50, ideal: 60)
-                TableColumn("Client") { Text(store.clientName(for: $0.context.eventKey, map: map)) }
-                TableColumn("Event") { Text($0.context.event) }
-                TableColumn("Project") { Text($0.context.displayProject) }
-                TableColumn("Library") { Text($0.context.library).foregroundStyle(.secondary) }
+                .listStyle(.inset(alternatesRowBackgrounds: true))
             }
-            Text("✎ marks time you added by hand. Select rows and press Delete to remove time you don't want to bill.")
+            Text("A session is continuous Final Cut work; breaks of up to \(Int(sessionGapMinutes)) min are combined (change this in Settings). Click a session to see its events and projects. Right-click a session, event or project to delete that time.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .sheet(isPresented: $showingAdd) {
             AddTimeSheet().environmentObject(store)
+        }
+        .alert("Delete \(pendingDelete?.label ?? "")?", isPresented: Binding(
+            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
+            Button("Delete", role: .destructive) {
+                if let ids = pendingDelete?.ids { store.deleteSessions(ids: ids) }
+                pendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text("This time will be removed from your reports. This can't be undone.")
+        }
+    }
+
+    private func deleteButton(_ label: String, _ ids: [Int64]) -> some View {
+        Button("Delete \(label)…", role: .destructive) { pendingDelete = (label, ids) }
+    }
+
+    /// "Thu, Dec 17 · 9:02 AM – 11:05 AM"
+    static func sessionTitle(_ w: WorkSession) -> String {
+        let day = w.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let from = w.start.formatted(date: .omitted, time: .shortened)
+        let to = w.end.formatted(date: .omitted, time: .shortened)
+        return "\(day) · \(from) – \(to)"
+    }
+}
+
+struct TimeRow: View {
+    let name: String
+    let seconds: Double
+    var bold = false
+
+    var body: some View {
+        HStack {
+            Text(name).fontWeight(bold ? .medium : .regular).lineLimit(1)
+            Spacer()
+            Text(Fmt.hm(seconds)).monospacedDigit().foregroundStyle(.secondary)
         }
     }
 }
@@ -324,6 +394,7 @@ struct SettingsView: View {
     @EnvironmentObject var tracker: Tracker
     @EnvironmentObject var store: Store
     @AppStorage("idleMinutes") private var idleMinutes: Double = 5
+    @AppStorage("sessionGapMinutes") private var sessionGapMinutes: Double = 15
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
@@ -363,6 +434,11 @@ struct SettingsView: View {
                 }
                 Text("After an update, if switching stops working, turn FCP Time Tracker off and on again in that list.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Sessions") {
+                Stepper(value: $sessionGapMinutes, in: 1...120, step: 1) {
+                    Text("Combine work with breaks of up to \(Int(sessionGapMinutes)) min into one session")
+                }
             }
             Section("What it sees in Final Cut") {
                 ScrollView {

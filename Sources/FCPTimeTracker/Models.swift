@@ -37,9 +37,6 @@ enum Fmt {
         return String(format: "%d:%02d", minutes / 60, minutes % 60)
     }
 
-    static func decimalHours(_ seconds: Double) -> String {
-        String(format: "%.2f", seconds / 3600)
-    }
 
     static let currency: NumberFormatter = {
         let f = NumberFormatter()
@@ -64,9 +61,10 @@ enum Fmt {
         return f
     }()
 
-    static let isoTime: DateFormatter = {
+    /// "09:05" for CSV session start/end.
+    static let hmClock: DateFormatter = {
         let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss"
+        f.dateFormat = "HH:mm"
         return f
     }()
 }
