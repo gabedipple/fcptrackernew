@@ -9,84 +9,167 @@ struct MenuView: View {
         let today = Calendar.current.dateInterval(of: .day, for: Date())!
         let report = Report(store: store, interval: today)
 
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Circle().fill(statusColor).frame(width: 9, height: 9)
-                Text(tracker.status.label).font(.headline)
-                Spacer()
+        VStack(alignment: .leading, spacing: 14) {
+            // Status
+            HStack(spacing: 10) {
+                StatusDot(color: statusColor, pulsing: tracker.status == .tracking)
+                Text(tracker.status.label)
+                    .font(AppFont.text(14, .semibold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
                 if tracker.status == .tracking, let start = tracker.sessionStart {
-                    Text(start, style: .timer)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Text("session").font(AppFont.text(12)).foregroundStyle(Theme.muted)
+                        Text(start, style: .timer)
+                            .font(AppFont.number(13, .medium))
+                            .foregroundStyle(Theme.text2)
+                    }
                 }
             }
 
+            // What Final Cut is working on
             if let ctx = tracker.context {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ctx.displayProject).font(.body.weight(.semibold)).lineLimit(1)
-                    Text("\(store.clientName(for: ctx.eventKey)) · \(ctx.event)")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    Text(ctx.library).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                let tint = Theme.eventColor(ctx.event)
+                HStack(spacing: 12) {
+                    Capsule().fill(tint).frame(width: 5)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(store.clientName(for: ctx.eventKey)) · \(ctx.event)")
+                            .font(AppFont.text(12, .semibold))
+                            .foregroundStyle(tint)
+                            .lineLimit(1)
+                        Text(ctx.displayProject)
+                            .font(AppFont.text(17, .bold))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Text("Library: \(ctx.library)")
+                            .font(AppFont.text(12))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                    }
                 }
-                HStack {
-                    Text("This project").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Text("Today \(Fmt.hm(store.totalSeconds(for: ctx, from: today.start, to: today.end)))  ·  All time \(Fmt.hm(store.totalSeconds(for: ctx)))")
-                        .font(.caption.weight(.medium)).monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .raisedSurface(cornerRadius: 16, depth: 0.6)
+
+                HStack(spacing: 10) {
+                    BigTile(title: "Project today", value: Fmt.hm(store.totalSeconds(for: ctx, from: today.start, to: today.end)))
+                    BigTile(title: "All time", value: Fmt.hm(store.totalSeconds(for: ctx)))
                 }
+
                 if !tracker.accessibilityAllowed {
                     Button("Allow Accessibility for instant project switching…") {
                         NSWorkspace.shared.open(AXReader.settingsURL)
                     }
-                    .buttonStyle(.link).font(.caption)
+                    .buttonStyle(.link)
+                    .font(AppFont.text(12))
                 }
             }
 
-            Divider()
-
-            HStack {
-                Text("Today").font(.subheadline.weight(.semibold))
-                Spacer()
-                Text(Fmt.hm(report.totalSeconds)).font(.subheadline.weight(.semibold)).monospacedDigit()
-            }
-            if report.tree.isEmpty {
-                Text("No Final Cut time yet today.").font(.caption).foregroundStyle(.secondary)
-            } else {
-                ForEach(report.tree.prefix(6)) { client in
-                    HStack {
-                        Text(client.name).lineLimit(1)
-                        Spacer()
-                        Text(Fmt.hm(client.seconds)).monospacedDigit().foregroundStyle(.secondary)
+            // Today, per client
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Today").font(AppFont.text(13, .bold)).foregroundStyle(Theme.heading)
+                    Spacer()
+                    Text(Fmt.hm(report.totalSeconds)).font(AppFont.number(16, .bold)).foregroundStyle(Theme.text)
+                }
+                if report.tree.isEmpty {
+                    Text("No Final Cut time yet today.").font(AppFont.text(12)).foregroundStyle(Theme.muted)
+                } else {
+                    let top = report.tree.first?.seconds ?? 1
+                    ForEach(report.tree.prefix(6)) { client in
+                        VStack(spacing: 5) {
+                            HStack {
+                                Text(client.name).font(AppFont.text(13)).foregroundStyle(Theme.text).lineLimit(1)
+                                Spacer()
+                                Text(Fmt.hm(client.seconds)).font(AppFont.number(13, .medium)).foregroundStyle(Theme.text2)
+                            }
+                            ProgressBar(fraction: top > 0 ? client.seconds / top : 0, color: Theme.eventColor(client.name))
+                        }
                     }
-                    .font(.callout)
                 }
             }
 
-            Divider()
-
-            Toggle("Pause tracking", isOn: $tracker.paused)
+            HStack(spacing: 8) {
+                Toggle(isOn: $tracker.paused) {
+                    Text("Pause tracking").font(AppFont.text(13)).foregroundStyle(Theme.text2)
+                }
                 .toggleStyle(.switch)
                 .controlSize(.small)
-
-            HStack {
-                Button("Open Reports…") {
+                .tint(Theme.accent)
+                Spacer()
+                Button("Open Reports") {
                     openWindow(id: "reports")
                     NSApp.activate(ignoringOtherApps: true)
                 }
+                .buttonStyle(AccentButtonStyle())
+            }
+
+            HStack {
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
+                    .buttonStyle(.plain)
+                    .font(AppFont.text(12))
+                    .foregroundStyle(Theme.muted)
             }
         }
-        .padding(14)
-        .frame(width: 300)
+        .padding(20)
+        .frame(width: 330)
+        // The popover window doesn't always shrink when the content does
+        // (e.g. when Final Cut quits), so fill it and pin the content to the top.
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(GlassBackground(material: .popover).ignoresSafeArea())
     }
 
     private var statusColor: Color {
         switch tracker.status {
-        case .tracking: return .green
-        case .idle, .inBackground: return .yellow
-        case .paused: return .orange
-        case .notRunning: return .gray
+        case .tracking: return Theme.live
+        case .idle, .inBackground: return Theme.warning
+        case .paused: return Theme.danger
+        case .notRunning: return Theme.faint
         }
+    }
+}
+
+/// "Project today 1:25" style tile in the menu.
+private struct BigTile: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title.uppercased())
+                .font(AppFont.text(11, .medium))
+                .tracking(0.6)
+                .foregroundStyle(Theme.muted)
+            Text(value)
+                .font(AppFont.number(28, .semibold))
+                .foregroundStyle(Theme.text)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sunkenSurface(cornerRadius: 14)
+    }
+}
+
+/// Coloured bar in a sunken track, for share-of-total.
+struct ProgressBar: View {
+    let fraction: Double
+    let color: Color
+    var height: CGFloat = 10
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                SunkenShape(cornerRadius: height / 2)
+                Capsule()
+                    .fill(color)
+                    .frame(width: max(height - 4, (geo.size.width - 4) * min(1, max(0, fraction))),
+                           height: height - 4)
+                    .padding(.leading, 2)
+            }
+        }
+        .frame(height: height)
     }
 }

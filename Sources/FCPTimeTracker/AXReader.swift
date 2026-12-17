@@ -9,9 +9,10 @@ import ApplicationServices
 /// timeline header, an AXMenuButton with identifier
 /// "editor/timelineContainer/toolbar/projectNamePopUpButton" whose title is
 /// the project name (Final Cut 11, found with --ax-dump). The reader walks Final Cut's window, collects text that
-/// exactly matches a project name from the library scan, and prefers text
-/// under an element that mentions "timeline". Lists, tables and outlines
-/// (the browser, which lists every project) are skipped. Once found, the
+/// exactly matches a project name from the library scan, and accepts it only
+/// from the project-name button or from under an element that mentions
+/// "timeline". Lists, tables, outlines and the Browser's "display name"
+/// fields (which show every project's name) are skipped. Once found, the
 /// element is cached and simply re-read each tick, so switching projects
 /// shows up as a new value; if it goes stale the walk runs again.
 ///
@@ -86,15 +87,19 @@ final class AXReader: @unchecked Sendable {
         if let main = Self.element(app, kAXMainWindowAttribute) { windows.insert(main, at: 0) }
 
         var best: (el: AXUIElement, score: Int, path: String)?
-        var budget = 2500
+        var budget = 6000
         for w in windows.prefix(3) {
             Self.walk(w, depth: 0, path: "", timeline: false, budget: &budget) { el, text, path, score in
-                guard knownProjects.contains(text) else { return }
+                guard knownProjects.contains(text) else { return false }
                 if best == nil || score > best!.score { best = (el, score, path) }
+                return score >= 3   // Final Cut's own project-name button: done
             }
-            if (best?.score ?? 0) >= 2 { break }
+            if (best?.score ?? 0) >= 3 { break }
         }
-        guard let best else { lastName = nil; return nil }
+        // Only trust a name read from the timeline itself. A matching name
+        // elsewhere (a project's label in the Browser, a filmstrip, a title)
+        // isn't what's open, so then the saved-files guess is used instead.
+        guard let best, best.score >= 2 else { lastName = nil; return nil }
         cached = best.el
         lastFoundPath = best.path
         lastName = Self.text(of: best.el).map(Self.clean)
@@ -108,7 +113,7 @@ final class AXReader: @unchecked Sendable {
     private static let skippedRoles: Set<String> = ["AXList", "AXTable", "AXOutline", "AXRow", "AXCell", "AXBrowser", "AXMenuBar", "AXMenu"]
 
     private static func walk(_ el: AXUIElement, depth: Int, path: String, timeline: Bool, budget: inout Int,
-                             visit: (_ el: AXUIElement, _ text: String, _ path: String, _ score: Int) -> Void) {
+                             visit: (_ el: AXUIElement, _ text: String, _ path: String, _ score: Int) -> Bool) {
         budget -= 1
         guard budget > 0, depth < 30 else { return }
         // One round trip to Final Cut per element.
@@ -121,12 +126,14 @@ final class AXReader: @unchecked Sendable {
         let title = a[3] as? String ?? ""
         let value = a[4] as? String ?? ""
         let label = [ident, desc].first { !$0.isEmpty } ?? ""
+        // Clip and project names in the Browser ("display name" fields).
+        if role == "AXTextField", "\(ident) \(desc)".localizedCaseInsensitiveContains("display name") { return }
         let here = path + "/" + role + (label.isEmpty ? "" : "[\(label.prefix(40))]")
         let inTimeline = timeline || "\(ident) \(desc) \(title)".localizedCaseInsensitiveContains("timeline")
         let t = clean(value).isEmpty ? clean(title) : clean(value)
         // 3: Final Cut's project-name button; 2: anything in the timeline; 1: elsewhere.
         let score = ident == projectNameButtonID ? 3 : (inTimeline ? 2 : 1)
-        if !t.isEmpty { visit(el, t, here, score) }
+        if !t.isEmpty, visit(el, t, here, score) { budget = 0; return }
         for child in (a[5] as? [AXUIElement]) ?? [] {
             walk(child, depth: depth + 1, path: here, timeline: inTimeline, budget: &budget, visit: visit)
         }
