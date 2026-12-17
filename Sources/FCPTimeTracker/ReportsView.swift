@@ -134,6 +134,8 @@ struct SummaryView: View {
     @State private var customEnd = Date()
     @AppStorage("sessionGapMinutes") private var sessionGapMinutes: Double = 15
     @AppStorage("chartByTask") private var chartByTask = false
+    /// The project whose task breakdown replaces the time chart, if any.
+    @State private var pieProjectID: String?
 
     var body: some View {
         let interval = preset.interval(customStart: customStart, customEnd: customEnd)
@@ -171,7 +173,14 @@ struct SummaryView: View {
                 StatTile(title: "Projects", value: "\(report.tree.flatMap { $0.children ?? [] }.flatMap { $0.children ?? [] }.count)")
             }
 
-            chartCard(report)
+            if let id = pieProjectID, let found = Self.find(id, in: report.tree) {
+                ProjectPieCard(project: found.node, path: found.path) {
+                    withAnimation(.easeInOut(duration: 0.2)) { pieProjectID = nil }
+                }
+                .transition(.opacity)
+            } else {
+                chartCard(report)
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -203,6 +212,21 @@ struct SummaryView: View {
                                 .foregroundStyle(node.rate > 0 ? Theme.money : Theme.faint)
                                 .frame(width: 100, alignment: .trailing)
                         }
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 4)
+                        .background {
+                            if node.isProject && node.id == pieProjectID {
+                                SunkenShape(cornerRadius: 8)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            guard node.isProject else { return }
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                pieProjectID = (pieProjectID == node.id) ? nil : node.id
+                            }
+                        }
+                        .help(node.isProject ? "Show this project's time by task" : "")
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -290,6 +314,15 @@ struct SummaryView: View {
             }
         }
         .card(padding: 18)
+    }
+
+    /// Finds a node by id, with the names above it (client, event).
+    static func find(_ id: String, in nodes: [ReportNode], path: [String] = []) -> (node: ReportNode, path: [String])? {
+        for n in nodes {
+            if n.id == id { return (n, path) }
+            if let kids = n.children, let hit = find(id, in: kids, path: path + [n.name]) { return hit }
+        }
+        return nil
     }
 
     private static func taskDomain(_ points: [ChartPoint]) -> [String] {
@@ -866,5 +899,122 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+    }
+}
+
+// MARK: - Project pie
+
+/// Replaces the time chart while a project is selected: the project's time
+/// split by task, as a donut with a legend. Esc or the close button exits.
+struct ProjectPieCard: View {
+    let project: ReportNode
+    /// Client and event above the project.
+    let path: [String]
+    let onClose: () -> Void
+
+    struct Slice: Identifiable {
+        let id: String
+        let name: String
+        let seconds: Double
+        let color: Color
+    }
+
+    private var slices: [Slice] {
+        var out = (project.children ?? []).filter { $0.seconds > 0 }.map {
+            Slice(id: $0.id, name: $0.name, seconds: $0.seconds,
+                  color: TaskKind(rawValue: $0.name)?.color ?? Theme.unclassified)
+        }
+        // Time that wasn't put under any task.
+        let rest = project.seconds - out.reduce(0) { $0 + $1.seconds }
+        if rest >= 60 {
+            out.append(Slice(id: project.id + "/rest", name: "Other", seconds: rest, color: Theme.unclassified))
+        }
+        return out.sorted { $0.seconds > $1.seconds }
+    }
+
+    var body: some View {
+        let slices = slices
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(path.joined(separator: " › "))
+                        .font(AppFont.text(12, .medium))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                    Text(project.name)
+                        .font(AppFont.text(17, .bold))
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button("Back to time chart", action: onClose)
+                    .buttonStyle(SoftButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            if slices.isEmpty {
+                Text("No time for this project in this range.")
+                    .font(AppFont.text(13))
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, minHeight: 200)
+            } else {
+                HStack(alignment: .center, spacing: 28) {
+                    ZStack {
+                        pie(slices)
+                        VStack(spacing: 2) {
+                            Text(Fmt.hm(project.seconds))
+                                .font(AppFont.number(26, .bold))
+                            Text("total")
+                                .font(AppFont.text(11, .medium))
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .frame(width: 230, height: 230)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(slices) { s in
+                            let share = project.seconds > 0 ? s.seconds / project.seconds : 0
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 8) {
+                                    Circle().fill(s.color).frame(width: 10, height: 10)
+                                    Text(s.name).font(AppFont.text(13, .medium))
+                                    Spacer()
+                                    Text(Fmt.hm(s.seconds)).font(AppFont.number(13, .semibold))
+                                    Text("\(Int((share * 100).rounded()))%")
+                                        .font(AppFont.number(12, .medium))
+                                        .foregroundStyle(Theme.faint)
+                                        .frame(width: 40, alignment: .trailing)
+                                }
+                                ProgressBar(fraction: share, color: s.color, height: 8)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(.vertical, 6)
+            }
+        }
+        .card(padding: 18)
+        .onExitCommand(perform: onClose)
+    }
+
+    @ViewBuilder
+    private func pie(_ slices: [Slice]) -> some View {
+        if #available(macOS 14.0, *) {
+            Chart(slices) { s in
+                SectorMark(angle: .value("Time", s.seconds),
+                           innerRadius: .ratio(0.62),
+                           angularInset: 2)
+                    .cornerRadius(6)
+                    .foregroundStyle(Theme.barGradient(s.color))
+            }
+            .chartLegend(.hidden)
+        } else {
+            // Pie charts need macOS 14; show a ring of the biggest task instead.
+            Circle()
+                .trim(from: 0, to: slices.first.map { $0.seconds / max(1, project.seconds) } ?? 0)
+                .stroke(slices.first?.color ?? Theme.unclassified, style: StrokeStyle(lineWidth: 26, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .padding(14)
+        }
     }
 }

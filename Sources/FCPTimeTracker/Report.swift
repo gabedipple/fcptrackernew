@@ -42,6 +42,7 @@ struct ReportNode: Identifiable {
     var amount: Double { seconds / 3600 * rate }
     var children: [ReportNode]?
     var isTask = false
+    var isProject = false
 }
 
 /// One event's share of one chart column (a day, or a month for long ranges).
@@ -186,7 +187,7 @@ struct Report {
                     let taskNodes = (tasks[client]?[key]?[name] ?? [:]).map { task, t in
                         ReportNode(id: pid + "/task/" + task, name: task, detail: nil, seconds: t, rate: rate, children: nil, isTask: true)
                     }.sorted { $0.seconds > $1.seconds }
-                    return ReportNode(id: pid, name: name, detail: nil, seconds: secs, rate: rate, children: taskNodes)
+                    return ReportNode(id: pid, name: name, detail: nil, seconds: secs, rate: rate, children: taskNodes, isProject: true)
                 }.sorted { $0.seconds > $1.seconds }
                 return ReportNode(id: "\(client)/\(key.id)", name: key.event,
                                   detail: libraryCount > 1 ? key.library : nil, library: key.library,
