@@ -14,6 +14,7 @@ struct FCPTimeTrackerApp: App {
         }
         AppFont.registerBundled()
         Appearance.apply()
+        AppIcon.followAppearance()
         Tracker.shared.start()
     }
 
@@ -39,7 +40,7 @@ struct FCPTimeTrackerApp: App {
     }
 }
 
-/// Clock icon in the menu bar, plus today's total while tracking.
+/// Clapperboard clock in the menu bar, plus today's total while tracking.
 struct MenuBarLabel: View {
     @EnvironmentObject var tracker: Tracker
     @EnvironmentObject var store: Store
@@ -50,10 +51,14 @@ struct MenuBarLabel: View {
             let total = store.sessions(from: today.start, to: today.end).reduce(0.0) {
                 $0 + min($1.end, today.end).timeIntervalSince(max($1.start, today.start))
             }
-            Image(systemName: "record.circle")
+            MenuBarGlyph()
             Text(Fmt.hm(total))
         } else {
-            Image(systemName: tracker.status == .paused ? "pause.circle" : "clock")
+            if tracker.status == .paused {
+                Image(systemName: "pause.circle")
+            } else {
+                MenuBarGlyph()
+            }
         }
     }
 }
