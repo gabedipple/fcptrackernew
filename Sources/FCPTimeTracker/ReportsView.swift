@@ -134,7 +134,7 @@ struct SummaryView: View {
     @State private var customEnd = Date()
     @AppStorage("sessionGapMinutes") private var sessionGapMinutes: Double = 15
     @AppStorage("chartByTask") private var chartByTask = false
-    /// The project whose task breakdown replaces the time chart, if any.
+    /// The event or project whose breakdown replaces the time chart, if any.
     @State private var pieProjectID: String?
 
     var body: some View {
@@ -174,9 +174,11 @@ struct SummaryView: View {
             }
 
             if let id = pieProjectID, let found = Self.find(id, in: report.tree) {
-                ProjectPieCard(project: found.node, path: found.path) {
+                ProjectPieCard(project: found.node, path: found.path, onClose: {
                     withAnimation(.easeInOut(duration: 0.2)) { pieProjectID = nil }
-                }
+                }, onSelect: { id in
+                    withAnimation(.easeInOut(duration: 0.2)) { pieProjectID = id }
+                })
                 .transition(.opacity)
             } else {
                 chartCard(report)
@@ -215,18 +217,19 @@ struct SummaryView: View {
                         .padding(.vertical, 2)
                         .padding(.horizontal, 4)
                         .background {
-                            if node.isProject && node.id == pieProjectID {
+                            if (node.isProject || node.isEvent) && node.id == pieProjectID {
                                 SunkenShape(cornerRadius: 8)
                             }
                         }
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            guard node.isProject else { return }
+                            guard node.isProject || node.isEvent else { return }
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 pieProjectID = (pieProjectID == node.id) ? nil : node.id
                             }
                         }
-                        .help(node.isProject ? "Show this project's time by task" : "")
+                        .help(node.isProject ? "Show this project's time by task"
+                              : node.isEvent ? "Show this event's time by project" : "")
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -902,32 +905,48 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - Project pie
+// MARK: - Project / event pie
 
-/// Replaces the time chart while a project is selected: the project's time
-/// split by task, as a donut with a legend. Esc or the close button exits.
+/// Replaces the time chart while an event or project is selected: an event's
+/// time split by project, or a project's time split by task, as a donut with
+/// a legend. Esc or the button exits. In an event's pie, clicking a project
+/// in the legend opens that project's pie.
 struct ProjectPieCard: View {
     let project: ReportNode
-    /// Client and event above the project.
+    /// Names above the node (client, and event for a project).
     let path: [String]
     let onClose: () -> Void
+    var onSelect: (String) -> Void = { _ in }
 
     struct Slice: Identifiable {
         let id: String
         let name: String
         let seconds: Double
         let color: Color
+        /// A project inside an event, which can be opened in turn.
+        let canOpen: Bool
     }
 
     private var slices: [Slice] {
-        var out = (project.children ?? []).filter { $0.seconds > 0 }.map {
-            Slice(id: $0.id, name: $0.name, seconds: $0.seconds,
-                  color: TaskKind(rawValue: $0.name)?.color ?? Theme.unclassified)
+        let kids = (project.children ?? []).filter { $0.seconds > 0 }
+        var out: [Slice]
+        if project.isEvent {
+            // Projects get palette colours in order, so neighbours differ.
+            out = kids.enumerated().map { i, n in
+                Slice(id: n.id, name: n.name, seconds: n.seconds,
+                      color: Theme.eventPalette[i % Theme.eventPalette.count], canOpen: true)
+            }
+        } else {
+            out = kids.map {
+                Slice(id: $0.id, name: $0.name, seconds: $0.seconds,
+                      color: TaskKind(rawValue: $0.name)?.color ?? Theme.unclassified, canOpen: false)
+            }
         }
         // Time that wasn't put under any task.
         let rest = project.seconds - out.reduce(0) { $0 + $1.seconds }
         if rest >= 60 {
-            out.append(Slice(id: project.id + "/rest", name: "Other", seconds: rest, color: Theme.unclassified))
+            out.append(Slice(id: project.id + "/rest", name: "Other", seconds: rest,
+                             color: Theme.unclassified, canOpen: false))
         }
         return out.sorted { $0.seconds > $1.seconds }
     }
@@ -937,7 +956,7 @@ struct ProjectPieCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(path.joined(separator: " › "))
+                    Text((path + [project.isEvent ? "Time by project" : "Time by task"]).joined(separator: " › "))
                         .font(AppFont.text(12, .medium))
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
@@ -952,7 +971,7 @@ struct ProjectPieCard: View {
             }
 
             if slices.isEmpty {
-                Text("No time for this project in this range.")
+                Text("No time here in this range.")
                     .font(AppFont.text(13))
                     .foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, minHeight: 200)
@@ -970,31 +989,48 @@ struct ProjectPieCard: View {
                     }
                     .frame(width: 230, height: 230)
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(slices) { s in
-                            let share = project.seconds > 0 ? s.seconds / project.seconds : 0
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 8) {
-                                    Circle().fill(s.color).frame(width: 10, height: 10)
-                                    Text(s.name).font(AppFont.text(13, .medium))
-                                    Spacer()
-                                    Text(Fmt.hm(s.seconds)).font(AppFont.number(13, .semibold))
-                                    Text("\(Int((share * 100).rounded()))%")
-                                        .font(AppFont.number(12, .medium))
-                                        .foregroundStyle(Theme.faint)
-                                        .frame(width: 40, alignment: .trailing)
-                                }
-                                ProgressBar(fraction: share, color: s.color, height: 8)
-                            }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(slices) { s in legendRow(s) }
                         }
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: 260)
                 }
                 .padding(.vertical, 6)
             }
         }
         .card(padding: 18)
         .onExitCommand(perform: onClose)
+    }
+
+    @ViewBuilder
+    private func legendRow(_ s: Slice) -> some View {
+        let share = project.seconds > 0 ? s.seconds / project.seconds : 0
+        let row = VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Circle().fill(s.color).frame(width: 10, height: 10)
+                Text(s.name).font(AppFont.text(13, .medium)).lineLimit(1)
+                if s.canOpen {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Theme.faint)
+                }
+                Spacer()
+                Text(Fmt.hm(s.seconds)).font(AppFont.number(13, .semibold))
+                Text("\(Int((share * 100).rounded()))%")
+                    .font(AppFont.number(12, .medium))
+                    .foregroundStyle(Theme.faint)
+                    .frame(width: 40, alignment: .trailing)
+            }
+            ProgressBar(fraction: share, color: s.color, height: 8)
+        }
+        if s.canOpen {
+            Button { onSelect(s.id) } label: { row.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .help("Show this project's time by task")
+        } else {
+            row
+        }
     }
 
     @ViewBuilder
@@ -1009,7 +1045,7 @@ struct ProjectPieCard: View {
             }
             .chartLegend(.hidden)
         } else {
-            // Pie charts need macOS 14; show a ring of the biggest task instead.
+            // Pie charts need macOS 14; show a ring of the biggest slice instead.
             Circle()
                 .trim(from: 0, to: slices.first.map { $0.seconds / max(1, project.seconds) } ?? 0)
                 .stroke(slices.first?.color ?? Theme.unclassified, style: StrokeStyle(lineWidth: 26, lineCap: .round))
