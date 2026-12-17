@@ -44,3 +44,13 @@ lets you delete time you don't want to bill, and add time by hand.
 Reports › Settings › "What it sees in Final Cut" shows the libraries found and
 the most recently saved events and projects. If a library on an external drive
 doesn't show up, allow the app to access removable volumes when macOS asks.
+
+## Look and appearance
+
+The app uses the "Night Edit" look: Violet Night in dark mode and Daylight in
+light mode. Choose **System**, **Light** or **Dark** at the bottom of the Reports
+sidebar or in **Reports › Settings**; System follows your Mac's setting.
+
+Text is set in DM Sans and numbers in Outfit, both under the SIL Open Font
+License (see `Resources/Fonts`). `build-app.sh` copies them into the app; when
+they're missing (for example with `swift run`), the system font is used.

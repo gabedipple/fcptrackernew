@@ -3,15 +3,96 @@ import Charts
 import UniformTypeIdentifiers
 import ServiceManagement
 
-struct ReportsView: View {
-    var body: some View {
-        TabView {
-            SummaryView().tabItem { Label("Summary", systemImage: "chart.bar") }
-            SessionsView().tabItem { Label("Sessions", systemImage: "list.bullet") }
-            ClientsView().tabItem { Label("Clients & Rates", systemImage: "person.2") }
-            SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
+enum ReportsTab: String, CaseIterable, Identifiable {
+    case summary = "Summary"
+    case sessions = "Sessions"
+    case clients = "Clients & Rates"
+    case settings = "Settings"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .summary: return "chart.bar.fill"
+        case .sessions: return "list.bullet"
+        case .clients: return "person.2.fill"
+        case .settings: return "gearshape.fill"
         }
-        .padding()
+    }
+}
+
+struct ReportsView: View {
+    @AppStorage("reportsTab") private var tab: ReportsTab = .summary
+
+    var body: some View {
+        HStack(spacing: 0) {
+            // Sidebar
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(ReportsTab.allCases) { t in
+                    Button { tab = t } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: t.icon)
+                                .font(.system(size: 12, weight: .semibold))
+                                .frame(width: 18)
+                                .foregroundStyle(tab == t ? Theme.accent : Theme.faint)
+                            Text(t.rawValue)
+                                .font(AppFont.text(14, tab == t ? .semibold : .regular))
+                                .foregroundStyle(tab == t ? Theme.text : Theme.muted)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(tab == t ? Theme.accent.opacity(0.16) : Color.clear))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+                Text("Appearance").font(AppFont.text(11, .medium)).foregroundStyle(Theme.faint)
+                    .padding(.horizontal, 4)
+                AppearancePicker()
+                    .labelsHidden()
+                    .controlSize(.small)
+            }
+            .padding(12)
+            .padding(.top, 6)
+            .frame(width: 200)
+            .frame(maxHeight: .infinity)
+            .background(Theme.sidebar)
+
+            Rectangle().fill(Theme.line).frame(width: 1)
+
+            Group {
+                switch tab {
+                case .summary: SummaryView()
+                case .sessions: SessionsView()
+                case .clients: ClientsView()
+                case .settings: SettingsView()
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.window)
+        }
+        .font(AppFont.text(13))
+        .foregroundStyle(Theme.text)
+        .tint(Theme.accent)
+    }
+}
+
+/// Big page heading with an optional muted detail ("This Week  Dec 14 – Dec 20").
+struct PageTitle: View {
+    let title: String
+    var detail: String? = nil
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(title).font(AppFont.text(24, .bold)).foregroundStyle(Theme.text)
+            if let detail {
+                Text(detail).font(AppFont.text(13)).foregroundStyle(Theme.muted)
+            }
+        }
     }
 }
 
@@ -26,13 +107,22 @@ struct RangePicker: View {
             Picker("Range", selection: $preset) {
                 ForEach(RangePreset.allCases) { Text($0.rawValue).tag($0) }
             }
-            .frame(width: 200)
+            .labelsHidden()
+            .frame(width: 150)
             if preset == .custom {
                 DatePicker("From", selection: $customStart, displayedComponents: .date)
                 DatePicker("To", selection: $customEnd, displayedComponents: .date)
             }
         }
     }
+}
+
+/// "Dec 14 – Dec 20" for a range (its end is exclusive).
+func rangeLabel(_ interval: DateInterval) -> String {
+    let end = interval.end.addingTimeInterval(-1)
+    let a = interval.start.formatted(.dateTime.month(.abbreviated).day())
+    let b = end.formatted(.dateTime.month(.abbreviated).day())
+    return a == b ? a : "\(a) – \(b)"
 }
 
 // MARK: - Summary
@@ -49,11 +139,12 @@ struct SummaryView: View {
         let interval = preset.interval(customStart: customStart, customEnd: customEnd)
         let report = Report(store: store, interval: interval)
 
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                RangePicker(preset: $preset, customStart: $customStart, customEnd: $customEnd)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                PageTitle(title: preset.rawValue, detail: rangeLabel(interval))
                 Spacer()
-                Menu("Export CSV") {
+                RangePicker(preset: $preset, customStart: $customStart, customEnd: $customEnd)
+                Menu {
                     Button("Summary by client, event and project…") {
                         save(report.summaryCSV, name: "Final Cut time summary \(rangeName(interval)).csv")
                     }
@@ -63,84 +154,141 @@ struct SummaryView: View {
                     Button("Every session…") {
                         save(report.sessionsCSV(store: store, maxGap: sessionGapMinutes * 60), name: "Final Cut sessions \(rangeName(interval)).csv")
                     }
+                } label: {
+                    Text("Export CSV")
                 }
+                .menuStyle(.borderlessButton)
                 .fixedSize()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.raised))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line))
             }
 
-            HStack(spacing: 12) {
-                StatTile(title: "Time", value: Fmt.hm(report.totalSeconds))
-                StatTile(title: "Billable", value: Fmt.money(report.totalAmount))
+            HStack(spacing: 14) {
+                StatTile(title: "Tracked", value: Fmt.hm(report.totalSeconds))
+                StatTile(title: "Billable", value: Fmt.money(report.totalAmount), tint: Theme.money)
                 StatTile(title: "Clients", value: "\(report.tree.count)")
                 StatTile(title: "Projects", value: "\(report.tree.flatMap { $0.children ?? [] }.flatMap { $0.children ?? [] }.count)")
             }
 
+            chartCard(report)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Client › Event › Project").font(AppFont.text(12, .semibold))
+                    Spacer()
+                    Text("Time").font(AppFont.text(12, .semibold)).frame(width: 70, alignment: .trailing)
+                    Text("Amount").font(AppFont.text(12, .semibold)).frame(width: 100, alignment: .trailing)
+                }
+                .foregroundStyle(Theme.muted)
+                .padding(.horizontal, 8)
+                List {
+                    OutlineGroup(report.tree, children: \.children) { node in
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(node.isTask ? (TaskKind(rawValue: node.name)?.color ?? Theme.unclassified) : Theme.eventColor(node.name))
+                                .frame(width: 8, height: 8)
+                            Text(node.name).lineLimit(1)
+                                .font(AppFont.text(13, node.isTask ? .regular : .medium))
+                                .foregroundStyle(node.isTask ? Theme.muted : Theme.text)
+                            if let detail = node.detail {
+                                Text(detail).font(AppFont.text(12)).foregroundStyle(Theme.muted)
+                            }
+                            Spacer()
+                            Text(Fmt.hm(node.seconds)).font(AppFont.number(13, .medium))
+                                .foregroundStyle(Theme.text)
+                                .frame(width: 70, alignment: .trailing)
+                            Text(node.rate > 0 ? Fmt.money(node.amount) : "–")
+                                .font(AppFont.number(13, .medium))
+                                .foregroundStyle(node.rate > 0 ? Theme.money : Theme.faint)
+                                .frame(width: 100, alignment: .trailing)
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+            .card(padding: 12)
+        }
+    }
+
+    @ViewBuilder
+    private func chartCard(_ report: Report) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Time by day").font(AppFont.text(15, .bold))
+                Spacer()
+                PillToggle(left: "Events", right: "Tasks", isRight: $chartByTask)
+            }
+
             if report.chart.isEmpty {
                 Text("No time tracked in this range.")
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.text(13))
+                    .foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, minHeight: 160)
             } else {
                 let points = chartByTask ? report.taskChart : report.chart
                 let maxHours = Self.maxColumnHours(points)
-                HStack {
-                    Spacer()
-                    Picker("Show", selection: $chartByTask) {
-                        Text("Events").tag(false)
-                        Text("Tasks").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                }
+                let totals = Self.columnTotals(points)
+                let domain = chartByTask ? Self.taskDomain(points) : Self.eventDomain(points)
+                let colors = chartByTask ? Self.taskColors(points) : Self.eventColors(points)
+
                 Chart(points) { point in
                     BarMark(
                         x: .value("Day", point.column),
-                        y: .value("Time", point.hours)
+                        y: .value("Time", point.hours),
+                        width: .ratio(0.62)
                     )
+                    .cornerRadius(5)
                     .foregroundStyle(by: .value(chartByTask ? "Task" : "Event", point.event))
                 }
                 .chartXScale(domain: report.chartColumns)
-                .chartForegroundStyleScale(domain: chartByTask ? Self.taskDomain(points) : Self.eventDomain(points),
-                                           range: chartByTask ? Self.taskColors(points) : Self.eventColors(points))
+                .chartForegroundStyleScale(domain: domain, range: colors)
                 .chartYScale(domain: 0...max(1, maxHours.rounded(.up)))
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .stride(by: 1)) { value in
-                        AxisGridLine()
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                            .foregroundStyle(Theme.grid)
                         AxisValueLabel {
-                            if let h = value.as(Double.self) { Text("\(Int(h)):00") }
+                            if let h = value.as(Double.self) {
+                                Text("\(Int(h)):00").font(AppFont.number(11, .medium)).foregroundStyle(Theme.faint)
+                            }
                         }
                     }
                 }
-                .chartLegend(position: .bottom, alignment: .leading)
-                .frame(height: 220)
-            }
+                .chartXAxis {
+                    AxisMarks { value in
+                        AxisValueLabel {
+                            if let col = value.as(String.self) {
+                                VStack(spacing: 1) {
+                                    Text(col).font(AppFont.text(12, .semibold)).foregroundStyle(Theme.text)
+                                    Text(totals[col].map { Fmt.hm($0 * 3600) } ?? "–")
+                                        .font(AppFont.number(11, .medium))
+                                        .foregroundStyle(Theme.faint)
+                                }
+                            }
+                        }
+                    }
+                }
+                .chartLegend(.hidden)
+                .frame(height: 230)
 
-            List {
-                HStack {
-                    Text("Client › Event › Project").font(.caption.weight(.semibold))
-                    Spacer()
-                    Text("Time").font(.caption.weight(.semibold)).frame(width: 70, alignment: .trailing)
-                    Text("Amount").font(.caption.weight(.semibold)).frame(width: 100, alignment: .trailing)
-                }
-                .foregroundStyle(.secondary)
-                OutlineGroup(report.tree, children: \.children) { node in
-                    HStack {
-                        if node.isTask {
-                            Circle().fill(TaskKind(rawValue: node.name)?.color ?? .gray).frame(width: 8, height: 8)
+                // Legend with each colour's total
+                let legendTotals = Dictionary(grouping: points, by: \.event).mapValues { $0.reduce(0) { $0 + $1.hours } }
+                FlowRow(spacing: 18) {
+                    ForEach(Array(zip(domain, colors)), id: \.0) { name, color in
+                        HStack(spacing: 7) {
+                            RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 10, height: 10)
+                            Text(name).font(AppFont.text(12)).foregroundStyle(Theme.text2)
+                            Text(Fmt.hm((legendTotals[name] ?? 0) * 3600)).font(AppFont.number(12, .medium)).foregroundStyle(Theme.faint)
                         }
-                        Text(node.name).lineLimit(1)
-                            .foregroundStyle(node.isTask ? .secondary : .primary)
-                        if let detail = node.detail {
-                            Text(detail).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(Fmt.hm(node.seconds)).monospacedDigit().frame(width: 70, alignment: .trailing)
-                        Text(node.rate > 0 ? Fmt.money(node.amount) : "–")
-                            .monospacedDigit().frame(width: 100, alignment: .trailing)
                     }
                 }
             }
-            .listStyle(.inset(alternatesRowBackgrounds: true))
         }
+        .card(padding: 18)
     }
 
     private static func taskDomain(_ points: [ChartPoint]) -> [String] {
@@ -148,7 +296,7 @@ struct SummaryView: View {
     }
 
     private static func taskColors(_ points: [ChartPoint]) -> [Color] {
-        taskDomain(points).map { TaskKind(rawValue: $0)?.color ?? .gray }
+        taskDomain(points).map { TaskKind(rawValue: $0)?.color ?? Theme.unclassified }
     }
 
     private static func eventDomain(_ points: [ChartPoint]) -> [String] {
@@ -157,16 +305,17 @@ struct SummaryView: View {
 
     /// A steady colour per event name, so an event keeps its colour across ranges.
     private static func eventColors(_ points: [ChartPoint]) -> [Color] {
-        let palette: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .yellow, .red, .indigo, .mint, .brown, .cyan]
-        return eventDomain(points).map { name in
-            let h = name.unicodeScalars.reduce(UInt32(5381)) { ($0 &* 33) &+ $1.value }
-            return palette[Int(h % UInt32(palette.count))]
-        }
+        eventDomain(points).map(Theme.eventColor)
+    }
+
+    /// Hours per column, for the totals under each day.
+    private static func columnTotals(_ points: [ChartPoint]) -> [String: Double] {
+        Dictionary(grouping: points, by: \.column).mapValues { $0.reduce(0) { $0 + $1.hours } }
     }
 
     /// Tallest stacked column, in hours, so the axis fits it.
     private static func maxColumnHours(_ points: [ChartPoint]) -> Double {
-        Dictionary(grouping: points, by: \.column).values.map { $0.reduce(0) { $0 + $1.hours } }.max() ?? 0
+        columnTotals(points).values.max() ?? 0
     }
 
     private func rangeName(_ interval: DateInterval) -> String {
@@ -175,18 +324,60 @@ struct SummaryView: View {
     }
 }
 
+/// Lays children out left to right, wrapping onto new lines (for chart legends).
+struct FlowRow: Layout {
+    var spacing: CGFloat = 12
+    var lineSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                y += lineHeight + lineSpacing
+                x = 0
+                lineHeight = 0
+            }
+            x += size.width + spacing
+            widest = max(widest, x - spacing)
+            lineHeight = max(lineHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                y += lineHeight + lineSpacing
+                x = bounds.minX
+                lineHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+    }
+}
+
 struct StatTile: View {
     let title: String
     let value: String
+    var tint: Color = Theme.text
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title2.weight(.semibold)).monospacedDigit()
+            Text(title).font(AppFont.text(12)).foregroundStyle(Theme.muted)
+            Text(value)
+                .font(AppFont.number(28, .semibold))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+        .card(padding: 14)
     }
 }
 
@@ -222,18 +413,25 @@ struct SessionsView: View {
         let cal = Calendar.current
         let days = Dictionary(grouping: work) { cal.startOfDay(for: $0.start) }.sorted { $0.key > $1.key }
 
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                RangePicker(preset: $preset, customStart: $customStart, customEnd: $customEnd)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                PageTitle(title: "Sessions", detail: rangeLabel(interval))
                 Spacer()
-                Text("Total \(Fmt.hm(work.reduce(0) { $0 + $1.seconds }))").monospacedDigit().foregroundStyle(.secondary)
+                RangePicker(preset: $preset, customStart: $customStart, customEnd: $customEnd)
+                HStack(spacing: 5) {
+                    Text("Total").font(AppFont.text(12)).foregroundStyle(Theme.muted)
+                    Text(Fmt.hm(work.reduce(0) { $0 + $1.seconds })).font(AppFont.number(15, .semibold))
+                }
                 Button("Add Time…") { showingAdd = true }
+                    .buttonStyle(AccentButtonStyle())
             }
 
             if work.isEmpty {
                 Text("No sessions in this range.")
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.text(13))
+                    .foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .card()
             } else {
                 List {
                     ForEach(days, id: \.key) { day, sessions in
@@ -241,24 +439,37 @@ struct SessionsView: View {
                             ForEach(sessions) { w in sessionRow(w) }
                         } header: {
                             let total = sessions.reduce(0) { $0 + $1.seconds }
-                            HStack {
-                                Text("\(day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())) · \(Fmt.hm(total))")
-                                    .font(.headline)
+                            HStack(spacing: 8) {
+                                Text(day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                                    .font(AppFont.text(14, .bold))
+                                    .foregroundStyle(Theme.text)
+                                Text(sessions.count == 1 ? "1 session" : "\(sessions.count) sessions")
+                                    .font(AppFont.text(12))
+                                    .foregroundStyle(Theme.muted)
                                 Spacer()
+                                Text(Fmt.hm(total)).font(AppFont.number(15, .semibold)).foregroundStyle(Theme.text)
                                 Button {
                                     pendingDelete = PendingDelete(
                                         title: "Remove \(Fmt.hm(total)) from \(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))?",
                                         ids: sessions.flatMap { $0.pieces.map(\.id) })
-                                } label: { Label("Clear Day", systemImage: "trash") }
-                                .buttonStyle(.borderless)
+                                } label: {
+                                    Label("Clear Day", systemImage: "trash")
+                                        .font(AppFont.text(12, .medium))
+                                        .foregroundStyle(Theme.danger)
+                                }
+                                .buttonStyle(.plain)
                             }
+                            .padding(.vertical, 4)
                         }
                     }
+                    .listRowBackground(Color.clear)
                 }
-                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .card(padding: 10)
             }
             Text("A session is continuous Final Cut work; breaks of up to \(Int(sessionGapMinutes)) min are combined (change this in Settings). Click a session to see its events and projects. Use ✎ to change an event's or project's time, and the trash buttons to clear a session or a whole day. ✎ next to a time means it was edited by hand.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(AppFont.text(12)).foregroundStyle(Theme.muted)
         }
         .sheet(isPresented: $showingAdd) {
             AddTimeSheet().environmentObject(store)
@@ -293,10 +504,10 @@ struct SessionsView: View {
                         DisclosureGroup {
                             ForEach(byTask, id: \.0) { task, secs in
                                 HStack {
-                                    Circle().fill(TaskKind(rawValue: task)?.color ?? .gray).frame(width: 8, height: 8)
-                                    Text(task).foregroundStyle(.secondary)
+                                    Circle().fill(TaskKind(rawValue: task)?.color ?? Theme.unclassified).frame(width: 8, height: 8)
+                                    Text(task).font(AppFont.text(12)).foregroundStyle(Theme.muted)
                                     Spacer()
-                                    Text(Fmt.hm(secs)).monospacedDigit().foregroundStyle(.secondary)
+                                    Text(Fmt.hm(secs)).font(AppFont.number(12, .medium)).foregroundStyle(Theme.muted)
                                 }
                             }
                         } label: {
@@ -308,42 +519,52 @@ struct SessionsView: View {
                 }
             }
         } label: {
-            HStack {
-                Text(Self.sessionTitle(w))
-                if w.manual {
-                    Text("added by hand").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text(w.tree.map(\.name).joined(separator: ", "))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 10) {
+                let tint = Theme.eventColor(w.tree.first?.name ?? "")
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(tint)
+                    .frame(width: 4, height: 30)
+                    .shadow(color: tint.opacity(0.6), radius: 4)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(Self.sessionTitle(w)).font(AppFont.text(13, .semibold)).foregroundStyle(Theme.text)
+                    Group {
+                        if w.manual {
+                            Text("added by hand")
+                        } else {
+                            Text(w.tree.map(\.name).joined(separator: ", "))
+                        }
+                    }
+                    .font(AppFont.text(11)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
                 Spacer()
-                Text(Fmt.hm(w.seconds) + (w.edited ? " ✎" : "")).font(.body.weight(.semibold)).monospacedDigit()
-                Button {
+                Text(Fmt.hm(w.seconds) + (w.edited ? " ✎" : "")).font(AppFont.number(14, .semibold)).foregroundStyle(Theme.text)
+                IconButton(systemName: "trash", help: "Clear this session", tint: Theme.danger) {
                     pendingDelete = PendingDelete(title: "Remove \(Fmt.hm(w.seconds)) from the session \(Self.sessionTitle(w))?",
                                                   ids: w.pieces.map(\.id))
-                } label: { Image(systemName: "trash") }
-                .buttonStyle(.borderless)
-                .help("Clear this session")
+                }
             }
+            .padding(.vertical, 2)
         }
     }
 
     private func itemRow(_ node: WorkNode, in w: WorkSession, bold: Bool) -> some View {
-        HStack {
-            Text(node.name).fontWeight(bold ? .medium : .regular).lineLimit(1)
+        HStack(spacing: 8) {
+            if bold {
+                Circle().fill(Theme.eventColor(node.name)).frame(width: 8, height: 8)
+            }
+            Text(node.name)
+                .font(AppFont.text(13, bold ? .medium : .regular))
+                .foregroundStyle(bold ? Theme.text : Theme.text2)
+                .lineLimit(1)
             Spacer()
-            Text(Fmt.hm(node.seconds) + (node.edited ? " ✎" : "")).monospacedDigit().foregroundStyle(.secondary)
-            Button {
+            Text(Fmt.hm(node.seconds) + (node.edited ? " ✎" : "")).font(AppFont.number(13, .medium)).foregroundStyle(Theme.text2)
+            IconButton(systemName: "pencil", help: "Edit this time") {
                 editing = EditTarget(name: node.name, pieces: node.pieces, sessionPieces: w.pieces, isEvent: bold)
-            } label: { Image(systemName: "pencil") }
-            .buttonStyle(.borderless)
-            .help("Edit this time")
-            Button {
+            }
+            IconButton(systemName: "trash", help: "Clear this time", tint: Theme.danger) {
                 pendingDelete = PendingDelete(title: "Remove \(Fmt.hm(node.seconds)) of “\(node.name)” from this session?",
                                               ids: node.sessionIDs)
-            } label: { Image(systemName: "trash") }
-            .buttonStyle(.borderless)
-            .help("Clear this time")
+            }
         }
     }
 
@@ -478,24 +699,35 @@ struct ClientsView: View {
     var body: some View {
         let map = store.clientMap()
         let rates = store.rates()
-        HStack(alignment: .top, spacing: 20) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Which client is each event for?").font(.headline)
-                Text("Events bill to a client with the same name until you assign one. Several events can share a client.")
-                    .font(.caption).foregroundStyle(.secondary)
-                List(store.knownEvents()) { key in
-                    EventClientRow(key: key, initial: map[key] ?? "")
+        VStack(alignment: .leading, spacing: 18) {
+            PageTitle(title: "Clients & Rates")
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Which client is each event for?").font(AppFont.text(15, .bold))
+                    Text("Events bill to a client with the same name until you assign one. Several events can share a client.")
+                        .font(AppFont.text(12)).foregroundStyle(Theme.muted)
+                    List(store.knownEvents()) { key in
+                        EventClientRow(key: key, initial: map[key] ?? "")
+                            .listRowBackground(Color.clear)
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Hourly rates").font(.headline)
-                Text("Used for the Billable column and CSV export.")
-                    .font(.caption).foregroundStyle(.secondary)
-                List(store.allClientNames(), id: \.self) { client in
-                    RateRow(client: client, initial: rates[client] ?? 0)
+                .card()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Hourly rates").font(AppFont.text(15, .bold))
+                    Text("Used for the Billable column and CSV export.")
+                        .font(AppFont.text(12)).foregroundStyle(Theme.muted)
+                    List(store.allClientNames(), id: \.self) { client in
+                        RateRow(client: client, initial: rates[client] ?? 0)
+                            .listRowBackground(Color.clear)
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
+                .card()
+                .frame(width: 320)
             }
-            .frame(width: 300)
         }
     }
 }
@@ -511,10 +743,12 @@ struct EventClientRow: View {
     }
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(key.event)
-                Text(key.library).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            Circle().fill(Theme.eventColor(key.event)).frame(width: 10, height: 10)
+                .shadow(color: Theme.eventColor(key.event).opacity(0.6), radius: 4)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(key.event).font(AppFont.text(13, .semibold)).foregroundStyle(Theme.text)
+                Text(key.library).font(AppFont.text(11)).foregroundStyle(Theme.muted)
             }
             Spacer()
             TextField(key.event, text: $client)
@@ -537,8 +771,9 @@ struct RateRow: View {
     }
 
     var body: some View {
-        HStack {
-            Text(client).lineLimit(1)
+        HStack(spacing: 10) {
+            Circle().fill(Theme.eventColor(client)).frame(width: 10, height: 10)
+            Text(client).font(AppFont.text(13, .semibold)).foregroundStyle(Theme.text).lineLimit(1)
             Spacer()
             TextField("0", value: $rate, format: .number)
                 .textFieldStyle(.roundedBorder)
@@ -546,7 +781,7 @@ struct RateRow: View {
                 .frame(width: 80)
                 .onSubmit { store.setRate(rate, for: client) }
                 .onChange(of: rate) { _ in store.setRate(rate, for: client) }
-            Text("/h").foregroundStyle(.secondary)
+            Text("/h").font(AppFont.text(12)).foregroundStyle(Theme.muted)
         }
     }
 }
@@ -563,6 +798,11 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("Appearance") {
+                AppearancePicker()
+                Text("System follows your Mac's Light or Dark setting. Dark is Violet Night, Light is Daylight.")
+                    .font(AppFont.text(12)).foregroundStyle(Theme.muted)
+            }
             Section("Tracking") {
                 Stepper(value: $idleMinutes, in: 1...60, step: 1) {
                     Text("Stop counting after \(Int(idleMinutes)) min without keyboard or mouse input")
@@ -624,5 +864,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 }

@@ -12,6 +12,8 @@ struct FCPTimeTrackerApp: App {
             AXReader.writeDump()
             exit(0)
         }
+        AppFont.registerBundled()
+        Appearance.apply()
         Tracker.shared.start()
     }
 
@@ -31,9 +33,9 @@ struct FCPTimeTrackerApp: App {
             ReportsView()
                 .environmentObject(tracker)
                 .environmentObject(store)
-                .frame(minWidth: 820, minHeight: 560)
+                .frame(minWidth: 940, minHeight: 620)
         }
-        .defaultSize(width: 980, height: 680)
+        .defaultSize(width: 1120, height: 780)
     }
 }
 
