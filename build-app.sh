@@ -42,7 +42,18 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP"
+# Sign with the local certificate if there is one, so macOS sees every rebuild
+# as the same app and keeps its Accessibility permission. Otherwise ad-hoc
+# (then Accessibility must be re-allowed after each rebuild).
+SIGN_ID="FCP Time Tracker Local Signing"
+SIGN_HASH="$(security find-identity -p codesigning -v | awk -v n="\"$SIGN_ID\"" '$0 ~ n {print $2; exit}')"
+if [[ -n "$SIGN_HASH" ]]; then
+    codesign --force --deep --sign "$SIGN_HASH" \
+        -r="designated => identifier \"$BUNDLE_ID\" and certificate leaf = H\"$SIGN_HASH\"" "$APP"
+else
+    echo "Note: no \"$SIGN_ID\" certificate; signing ad-hoc."
+    codesign --force --deep --sign - "$APP"
+fi
 
 DEST="$HOME/Applications"
 mkdir -p "$DEST"

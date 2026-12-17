@@ -28,6 +28,18 @@ struct MenuView: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     Text(ctx.library).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
                 }
+                HStack {
+                    Text("This project").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("Today \(Fmt.hm(store.totalSeconds(for: ctx, from: today.start, to: today.end)))  ·  All time \(Fmt.hm(store.totalSeconds(for: ctx)))")
+                        .font(.caption.weight(.medium)).monospacedDigit()
+                }
+                if !tracker.accessibilityAllowed {
+                    Button("Allow Accessibility for instant project switching…") {
+                        NSWorkspace.shared.open(AXReader.settingsURL)
+                    }
+                    .buttonStyle(.link).font(.caption)
+                }
             }
 
             Divider()

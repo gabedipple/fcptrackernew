@@ -69,12 +69,42 @@ final class FCPDetector {
             lastSeen[c.context] = c.modified
         }
 
-        if let best = Self.pick(changed) {
+        // Several projects saved within the same second usually means Final Cut
+        // saved one project while switching to another: don't guess from them.
+        let newestChange = changed.map(\.modified).max() ?? .distantPast
+        let simultaneous = changed.filter {
+            $0.context.project != nil && newestChange.timeIntervalSince($0.modified) < 1
+        }
+        let looksLikeSwitch = Set(simultaneous.map(\.context)).count >= 2
+
+        if !looksLikeSwitch, let best = Self.pick(changed) {
             current = best.context
         } else if current == nil || !candidates.contains(where: { $0.context == current }) {
             current = Self.pick(candidates)?.context
         }
         return current
+    }
+
+    /// Every project name in the open libraries.
+    var knownProjectNames: Set<String> {
+        Set(lastCandidates.compactMap(\.context.project))
+    }
+
+    /// The library/event/project for a project name read from the timeline.
+    /// If several events have a project with that name, prefer the current
+    /// event, then the one whose database changed most recently.
+    func context(forProject name: String) -> FCPContext? {
+        let matches = lastCandidates.filter { $0.context.project == name }
+        if let cur = current, let m = matches.first(where: { $0.context.eventKey == cur.eventKey }) {
+            return m.context
+        }
+        return matches.max(by: { $0.modified < $1.modified })?.context
+    }
+
+    /// The timeline says which project is open: use it, and let the file
+    /// heuristic carry on from there.
+    func override(with context: FCPContext) {
+        current = context
     }
 
     /// Newest change wins, but a project edit made within a few seconds of its
@@ -173,6 +203,7 @@ final class FCPDetector {
         lines.append("Final Cut running: \(Self.runningFinalCut()?.bundleIdentifier ?? "no")")
         lines.append("Libraries (from \(librarySource.isEmpty ? "n/a" : librarySource)):")
         for l in openLibraries { lines.append("  \(l.path)") }
+        lines.append("Accessibility allowed: \(AXReader.isTrusted ? "yes" : "no")")
         if let c = current {
             lines.append("Current: \(c.library) › \(c.event) › \(c.displayProject)")
         } else {

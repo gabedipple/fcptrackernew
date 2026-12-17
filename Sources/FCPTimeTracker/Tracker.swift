@@ -25,6 +25,9 @@ final class Tracker: ObservableObject {
     @Published private(set) var context: FCPContext?
     @Published private(set) var sessionStart: Date?
     @Published private(set) var diagnostics = ""
+    /// Where the current project came from: "timeline" (Accessibility) or "saved files".
+    @Published private(set) var contextSource = ""
+    @Published private(set) var accessibilityAllowed = AXReader.isTrusted
     @Published var paused: Bool = UserDefaults.standard.bool(forKey: "paused") {
         didSet {
             UserDefaults.standard.set(paused, forKey: "paused")
@@ -43,6 +46,10 @@ final class Tracker: ObservableObject {
 
     private let store = Store.shared
     private let detector = FCPDetector()
+    private let axReader = AXReader()
+    /// Last project name read from Final Cut's timeline.
+    private var timelineProject: String?
+    private var timelinePath = ""
     private var timer: Timer?
     private var started = false
     private var sessionID: Int64?
@@ -53,6 +60,7 @@ final class Tracker: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        AXReader.requestTrust()
         timer = Timer.scheduledTimer(withTimeInterval: tickInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -90,9 +98,42 @@ final class Tracker: ObservableObject {
 
         if now.timeIntervalSince(lastScan) >= scanInterval || context == nil {
             context = detector.refresh()
-            diagnostics = detector.diagnostics
+            contextSource = "saved files"
             lastScan = now
         }
+
+        // The project open in the timeline wins over the saved-files guess.
+        // It's read in the background every tick while Final Cut is in front;
+        // when it changes, tick() runs again at once so the switch shows up
+        // straight away.
+        accessibilityAllowed = AXReader.isTrusted
+        if accessibilityAllowed, let fcp = NSWorkspace.shared.frontmostApplication, FCPDetector.isFinalCut(fcp) {
+            axReader.requestTimelineProjectName(pid: fcp.processIdentifier, knownProjects: detector.knownProjectNames) { [weak self] name, path in
+                guard let self else { return }
+                self.timelinePath = path
+                let changed = name != nil && name != self.timelineProject
+                if name != nil { self.timelineProject = name }
+                if changed { self.tick() }
+            }
+        } else if !accessibilityAllowed {
+            timelineProject = nil
+        }
+        if let name = timelineProject {
+            var mapped = detector.context(forProject: name)
+            if mapped == nil, now.timeIntervalSince(lastScan) >= 2 {
+                // A project created since the last scan.
+                _ = detector.refresh()
+                lastScan = now
+                mapped = detector.context(forProject: name)
+            }
+            if let mapped {
+                detector.override(with: mapped)
+                context = mapped
+                contextSource = "timeline"
+            }
+        }
+        diagnostics = detector.diagnostics + "\nTimeline project (Accessibility): \(timelineProject ?? "not found")"
+            + (timelinePath.isEmpty ? "" : "\n  at \(timelinePath)")
 
         if paused {
             closeSession()

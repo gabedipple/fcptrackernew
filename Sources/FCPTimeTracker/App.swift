@@ -6,6 +6,12 @@ struct FCPTimeTrackerApp: App {
     @StateObject private var store = Store.shared
 
     init() {
+        // Diagnostic: write Final Cut's accessibility tree to
+        // ~/Library/Application Support/FCPTimeTracker/ax-dump.txt and quit.
+        if CommandLine.arguments.contains("--ax-dump") {
+            AXReader.writeDump()
+            exit(0)
+        }
         Tracker.shared.start()
     }
 

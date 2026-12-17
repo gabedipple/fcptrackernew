@@ -348,6 +348,22 @@ struct SettingsView: View {
                     Text(loginError).font(.caption).foregroundStyle(.red)
                 }
             }
+            Section("Project switching") {
+                HStack {
+                    Image(systemName: tracker.accessibilityAllowed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(tracker.accessibilityAllowed ? .green : .orange)
+                    Text(tracker.accessibilityAllowed
+                         ? "Accessibility is allowed: tracking follows the project open in the timeline."
+                         : "Accessibility isn't allowed: tracking follows saved changes only, so it switches when you edit, not when you open a project.")
+                    Spacer()
+                }
+                HStack {
+                    Button("Open Accessibility Settings") { NSWorkspace.shared.open(AXReader.settingsURL) }
+                    Button("Check Again") { tracker.rescan() }
+                }
+                Text("After an update, if switching stops working, turn FCP Time Tracker off and on again in that list.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("What it sees in Final Cut") {
                 ScrollView {
                     Text(tracker.diagnostics.isEmpty ? "Open Final Cut Pro to see what's detected." : tracker.diagnostics)

@@ -120,6 +120,26 @@ final class Store: ObservableObject {
         return out
     }
 
+    /// Total tracked time for one project (or event work), in [from, to) if given.
+    func totalSeconds(for context: FCPContext, from: Date? = nil, to: Date? = nil) -> TimeInterval {
+        var sql = "SELECT start, end FROM sessions WHERE library = ? AND event = ? AND project IS ?"
+        var args: [Any?] = [context.library, context.event, context.project]
+        if let from, let to {
+            sql += " AND start < ? AND end > ?"
+            args += [to.timeIntervalSince1970, from.timeIntervalSince1970]
+        }
+        var total = 0.0
+        run(sql, args) { s in
+            var start = sqlite3_column_double(s, 0), end = sqlite3_column_double(s, 1)
+            if let from, let to {
+                start = max(start, from.timeIntervalSince1970)
+                end = min(end, to.timeIntervalSince1970)
+            }
+            total += max(0, end - start)
+        }
+        return total
+    }
+
     // MARK: - Clients
 
     /// Every library/event pair that has tracked time or a client assigned.
