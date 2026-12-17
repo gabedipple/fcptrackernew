@@ -48,6 +48,7 @@ final class Store: ObservableObject {
         // Added later; these fail harmlessly once the columns exist.
         exec("ALTER TABLE sessions ADD COLUMN work_id INTEGER")
         exec("ALTER TABLE sessions ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
+        exec("ALTER TABLE sessions ADD COLUMN task TEXT")
     }
 
     // MARK: - SQLite helpers
@@ -89,10 +90,10 @@ final class Store: ObservableObject {
     // MARK: - Sessions
 
     @discardableResult
-    func insertSession(start: Date, end: Date, context: FCPContext, manual: Bool = false) -> Int64 {
-        run("INSERT INTO sessions(start, end, library, event, project, manual) VALUES(?,?,?,?,?,?)",
+    func insertSession(start: Date, end: Date, context: FCPContext, manual: Bool = false, task: TaskKind? = nil) -> Int64 {
+        run("INSERT INTO sessions(start, end, library, event, project, manual, task) VALUES(?,?,?,?,?,?,?)",
             [start.timeIntervalSince1970, end.timeIntervalSince1970,
-             context.library, context.event, context.project, manual ? 1 : 0])
+             context.library, context.event, context.project, manual ? 1 : 0, task?.rawValue])
         let id = sqlite3_last_insert_rowid(db)
         changed()
         return id
@@ -158,7 +159,7 @@ final class Store: ObservableObject {
     /// Sessions that overlap [from, to), oldest first.
     func sessions(from: Date, to: Date) -> [Session] {
         var out: [Session] = []
-        run("SELECT id, start, end, library, event, project, manual, work_id, edited FROM sessions WHERE start < ? AND end > ? ORDER BY start",
+        run("SELECT id, start, end, library, event, project, manual, work_id, edited, task FROM sessions WHERE start < ? AND end > ? ORDER BY start",
             [to.timeIntervalSince1970, from.timeIntervalSince1970]) { s in
             out.append(Session(
                 id: sqlite3_column_int64(s, 0),
@@ -167,7 +168,8 @@ final class Store: ObservableObject {
                 context: FCPContext(library: self.text(s, 3) ?? "", event: self.text(s, 4) ?? "", project: self.text(s, 5)),
                 manual: sqlite3_column_int(s, 6) != 0,
                 workID: sqlite3_column_type(s, 7) == SQLITE_NULL ? nil : sqlite3_column_int64(s, 7),
-                edited: sqlite3_column_int(s, 8) != 0))
+                edited: sqlite3_column_int(s, 8) != 0,
+                task: self.text(s, 9)))
         }
         return out
     }

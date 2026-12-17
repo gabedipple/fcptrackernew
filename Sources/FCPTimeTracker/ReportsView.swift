@@ -43,6 +43,7 @@ struct SummaryView: View {
     @State private var customStart = Calendar.current.date(byAdding: .day, value: -30, to: Date())!
     @State private var customEnd = Date()
     @AppStorage("sessionGapMinutes") private var sessionGapMinutes: Double = 15
+    @AppStorage("chartByTask") private var chartByTask = false
 
     var body: some View {
         let interval = preset.interval(customStart: customStart, customEnd: customEnd)
@@ -55,6 +56,9 @@ struct SummaryView: View {
                 Menu("Export CSV") {
                     Button("Summary by client, event and project…") {
                         save(report.summaryCSV, name: "Final Cut time summary \(rangeName(interval)).csv")
+                    }
+                    Button("Time per task for each project…") {
+                        save(report.tasksCSV, name: "Final Cut tasks by project \(rangeName(interval)).csv")
                     }
                     Button("Every session…") {
                         save(report.sessionsCSV(store: store, maxGap: sessionGapMinutes * 60), name: "Final Cut sessions \(rangeName(interval)).csv")
@@ -75,15 +79,28 @@ struct SummaryView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 160)
             } else {
-                let maxHours = Self.maxColumnHours(report.chart)
-                Chart(report.chart) { point in
+                let points = chartByTask ? report.taskChart : report.chart
+                let maxHours = Self.maxColumnHours(points)
+                HStack {
+                    Spacer()
+                    Picker("Show", selection: $chartByTask) {
+                        Text("Events").tag(false)
+                        Text("Tasks").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                Chart(points) { point in
                     BarMark(
                         x: .value("Day", point.column),
                         y: .value("Time", point.hours)
                     )
-                    .foregroundStyle(by: .value("Event", point.event))
+                    .foregroundStyle(by: .value(chartByTask ? "Task" : "Event", point.event))
                 }
                 .chartXScale(domain: report.chartColumns)
+                .chartForegroundStyleScale(domain: chartByTask ? Self.taskDomain(points) : Self.eventDomain(points),
+                                           range: chartByTask ? Self.taskColors(points) : Self.eventColors(points))
                 .chartYScale(domain: 0...max(1, maxHours.rounded(.up)))
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .stride(by: 1)) { value in
@@ -107,7 +124,11 @@ struct SummaryView: View {
                 .foregroundStyle(.secondary)
                 OutlineGroup(report.tree, children: \.children) { node in
                     HStack {
+                        if node.isTask {
+                            Circle().fill(TaskKind(rawValue: node.name)?.color ?? .gray).frame(width: 8, height: 8)
+                        }
                         Text(node.name).lineLimit(1)
+                            .foregroundStyle(node.isTask ? .secondary : .primary)
                         if let detail = node.detail {
                             Text(detail).font(.caption).foregroundStyle(.secondary)
                         }
@@ -119,6 +140,27 @@ struct SummaryView: View {
                 }
             }
             .listStyle(.inset(alternatesRowBackgrounds: true))
+        }
+    }
+
+    private static func taskDomain(_ points: [ChartPoint]) -> [String] {
+        Array(Set(points.map(\.event))).sorted { TaskKind.order($0) < TaskKind.order($1) }
+    }
+
+    private static func taskColors(_ points: [ChartPoint]) -> [Color] {
+        taskDomain(points).map { TaskKind(rawValue: $0)?.color ?? .gray }
+    }
+
+    private static func eventDomain(_ points: [ChartPoint]) -> [String] {
+        Array(Set(points.map(\.event))).sorted()
+    }
+
+    /// A steady colour per event name, so an event keeps its colour across ranges.
+    private static func eventColors(_ points: [ChartPoint]) -> [Color] {
+        let palette: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .yellow, .red, .indigo, .mint, .brown, .cyan]
+        return eventDomain(points).map { name in
+            let h = name.unicodeScalars.reduce(UInt32(5381)) { ($0 &* 33) &+ $1.value }
+            return palette[Int(h % UInt32(palette.count))]
         }
     }
 
@@ -245,7 +287,21 @@ struct SessionsView: View {
             ForEach(w.tree) { event in
                 DisclosureGroup {
                     ForEach(event.children ?? []) { project in
-                        itemRow(project, in: w, bold: false)
+                        let byTask = Dictionary(grouping: project.pieces, by: \.taskLabel)
+                            .map { ($0.key, $0.value.reduce(0) { $0 + $1.duration }) }
+                            .sorted { TaskKind.order($0.0) < TaskKind.order($1.0) }
+                        DisclosureGroup {
+                            ForEach(byTask, id: \.0) { task, secs in
+                                HStack {
+                                    Circle().fill(TaskKind(rawValue: task)?.color ?? .gray).frame(width: 8, height: 8)
+                                    Text(task).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(Fmt.hm(secs)).monospacedDigit().foregroundStyle(.secondary)
+                                }
+                            }
+                        } label: {
+                            itemRow(project, in: w, bold: false)
+                        }
                     }
                 } label: {
                     itemRow(event, in: w, bold: true)

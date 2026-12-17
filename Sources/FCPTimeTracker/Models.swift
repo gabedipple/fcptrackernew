@@ -32,6 +32,10 @@ struct Session: Identifiable, Hashable {
     var workID: Int64? = nil
     /// This piece's time or event/project was changed by hand.
     var edited: Bool = false
+    /// What kind of work this was (TaskKind raw value); nil before task
+    /// detection existed and for time added by hand.
+    var task: String? = nil
+    var taskLabel: String { task ?? TaskKind.unknownLabel }
     var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
 }
 
@@ -71,6 +75,12 @@ enum Fmt {
     static let isoDay: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    static let hmsClock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
         return f
     }()
 

@@ -47,6 +47,10 @@ final class Tracker: ObservableObject {
     private let store = Store.shared
     private let detector = FCPDetector()
     private let axReader = AXReader()
+    private let taskDetector = TaskDetector()
+    /// What kind of work is going on, from the latest click or key press in Final Cut.
+    @Published private(set) var task: TaskKind = .cutting
+    private var sessionTask: TaskKind?
     /// Last project name read from Final Cut's timeline.
     private var timelineProject: String?
     private var timelinePath = ""
@@ -61,6 +65,11 @@ final class Tracker: ObservableObject {
         guard !started else { return }
         started = true
         AXReader.requestTrust()
+        taskDetector.start { [weak self] task in
+            guard let self, task != self.task else { return }
+            self.task = task
+            self.tick()   // start a new piece for the new task right away
+        }
         timer = Timer.scheduledTimer(withTimeInterval: tickInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -134,6 +143,7 @@ final class Tracker: ObservableObject {
         }
         diagnostics = detector.diagnostics + "\nTimeline project (Accessibility): \(timelineProject ?? "not found")"
             + (timelinePath.isEmpty ? "" : "\n  at \(timelinePath)")
+            + "\nCurrent task: \(task.rawValue)"
 
         if paused {
             closeSession()
@@ -159,14 +169,15 @@ final class Tracker: ObservableObject {
         let ctx = context ?? .unknown
         let contiguous = lastTrackedTick.map { now.timeIntervalSince($0) < tickInterval * 4 } ?? false
 
-        if let id = sessionID, sessionContext == ctx, contiguous {
+        if let id = sessionID, sessionContext == ctx, sessionTask == task, contiguous {
             store.updateSessionEnd(id: id, end: now)
         } else {
             // Switching projects: hand over seamlessly at the previous tick.
             let startAt = (contiguous && sessionID != nil) ? (lastTrackedTick ?? now) : now
             closeSession()
-            sessionID = store.insertSession(start: startAt, end: now, context: ctx)
+            sessionID = store.insertSession(start: startAt, end: now, context: ctx, task: task)
             sessionContext = ctx
+            sessionTask = task
             sessionStart = startAt
         }
         lastTrackedTick = now
@@ -190,6 +201,7 @@ final class Tracker: ObservableObject {
         }
         sessionID = nil
         sessionContext = nil
+        sessionTask = nil
         sessionStart = nil
         lastTrackedTick = nil
     }
