@@ -27,6 +27,11 @@ struct Session: Identifiable, Hashable {
     var end: Date
     var context: FCPContext
     var manual: Bool = false
+    /// Set on every piece of a work session once any of it is edited by hand,
+    /// so the session stays together even if edits open up longer breaks.
+    var workID: Int64? = nil
+    /// This piece's time or event/project was changed by hand.
+    var edited: Bool = false
     var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
 }
 
@@ -43,6 +48,14 @@ enum Fmt {
         f.numberStyle = .currency
         return f
     }()
+
+    /// "1:37" → 5820 seconds; also accepts plain minutes ("45"). nil if invalid.
+    static func parseHM(_ text: String) -> Double? {
+        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count == 1, let m = Int(parts[0]), m >= 0 { return Double(m * 60) }
+        guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), h >= 0, (0..<60).contains(m) else { return nil }
+        return Double(h * 3600 + m * 60)
+    }
 
     static func money(_ value: Double) -> String {
         currency.string(from: NSNumber(value: value)) ?? String(format: "%.2f", value)

@@ -172,6 +172,14 @@ final class Tracker: ObservableObject {
         lastTrackedTick = now
     }
 
+    /// Call before editing or deleting tracked time: ends the piece being
+    /// tracked right now, so the next tick starts a fresh one instead of
+    /// writing to a row that was just changed or removed.
+    func endLivePiece() {
+        closeSession()
+        if status == .tracking { tick() }
+    }
+
     private func closeSession(endingAt end: Date? = nil) {
         if let id = sessionID, let end, let start = sessionStart {
             if end <= start {

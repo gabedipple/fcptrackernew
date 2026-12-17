@@ -45,6 +45,9 @@ final class Store: ObservableObject {
             rate REAL NOT NULL DEFAULT 0
         );
         """)
+        // Added later; these fail harmlessly once the columns exist.
+        exec("ALTER TABLE sessions ADD COLUMN work_id INTEGER")
+        exec("ALTER TABLE sessions ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
     }
 
     // MARK: - SQLite helpers
@@ -100,6 +103,53 @@ final class Store: ObservableObject {
         changed()
     }
 
+    /// Sets the total time of `pieces` (one event's or project's time in a
+    /// work session) to `seconds`: shortens by trimming the latest pieces,
+    /// lengthens by extending the last one. `sessionPieces` are all pieces of
+    /// that work session; they're tied together so it stays one session.
+    func setTotal(_ seconds: TimeInterval, of pieces: [Session], in sessionPieces: [Session]) {
+        guard !pieces.isEmpty else { return }
+        let workID = sessionPieces.map(\.id).min()!
+        exec("BEGIN")
+        for p in sessionPieces {
+            run("UPDATE sessions SET work_id = ? WHERE id = ?", [workID, p.id])
+        }
+        let ordered = pieces.sorted { $0.start < $1.start }
+        let current = ordered.reduce(0) { $0 + $1.duration }
+        if seconds >= current {
+            let last = ordered.last!
+            run("UPDATE sessions SET end = ?, edited = 1 WHERE id = ?",
+                [last.end.addingTimeInterval(seconds - current).timeIntervalSince1970, last.id])
+        } else {
+            var toRemove = current - seconds
+            for p in ordered.reversed() where toRemove > 0 {
+                if p.duration <= toRemove {
+                    run("DELETE FROM sessions WHERE id = ?", [p.id])
+                    toRemove -= p.duration
+                } else {
+                    run("UPDATE sessions SET end = ?, edited = 1 WHERE id = ?",
+                        [p.end.addingTimeInterval(-toRemove).timeIntervalSince1970, p.id])
+                    toRemove = 0
+                }
+            }
+            // Mark what's left as edited too.
+            for p in ordered { run("UPDATE sessions SET edited = 1 WHERE id = ?", [p.id]) }
+        }
+        exec("COMMIT")
+        changed()
+    }
+
+    /// Moves pieces to another event/project.
+    func reassign(ids: [Int64], to context: FCPContext) {
+        exec("BEGIN")
+        for id in ids {
+            run("UPDATE sessions SET library = ?, event = ?, project = ?, edited = 1 WHERE id = ?",
+                [context.library, context.event, context.project, id])
+        }
+        exec("COMMIT")
+        changed()
+    }
+
     func deleteSessions(ids: [Int64]) {
         for id in ids { run("DELETE FROM sessions WHERE id = ?", [id]) }
         changed()
@@ -108,14 +158,16 @@ final class Store: ObservableObject {
     /// Sessions that overlap [from, to), oldest first.
     func sessions(from: Date, to: Date) -> [Session] {
         var out: [Session] = []
-        run("SELECT id, start, end, library, event, project, manual FROM sessions WHERE start < ? AND end > ? ORDER BY start",
+        run("SELECT id, start, end, library, event, project, manual, work_id, edited FROM sessions WHERE start < ? AND end > ? ORDER BY start",
             [to.timeIntervalSince1970, from.timeIntervalSince1970]) { s in
             out.append(Session(
                 id: sqlite3_column_int64(s, 0),
                 start: Date(timeIntervalSince1970: sqlite3_column_double(s, 1)),
                 end: Date(timeIntervalSince1970: sqlite3_column_double(s, 2)),
                 context: FCPContext(library: self.text(s, 3) ?? "", event: self.text(s, 4) ?? "", project: self.text(s, 5)),
-                manual: sqlite3_column_int(s, 6) != 0))
+                manual: sqlite3_column_int(s, 6) != 0,
+                workID: sqlite3_column_type(s, 7) == SQLITE_NULL ? nil : sqlite3_column_int64(s, 7),
+                edited: sqlite3_column_int(s, 8) != 0))
         }
         return out
     }

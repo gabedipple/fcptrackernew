@@ -163,16 +163,22 @@ func save(_ text: String, name: String) {
 
 struct SessionsView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var tracker: Tracker
     @AppStorage("sessionsRange") private var preset: RangePreset = .thisWeek
     @AppStorage("sessionGapMinutes") private var sessionGapMinutes: Double = 15
     @State private var customStart = Calendar.current.date(byAdding: .day, value: -30, to: Date())!
     @State private var customEnd = Date()
     @State private var showingAdd = false
-    @State private var pendingDelete: (label: String, ids: [Int64])?
+    @State private var pendingDelete: PendingDelete?
+    @State private var editing: EditTarget?
+
+    struct PendingDelete { let title: String; let ids: [Int64] }
 
     var body: some View {
         let interval = preset.interval(customStart: customStart, customEnd: customEnd)
         let work = WorkSession.group(store.sessions(from: interval.start, to: interval.end), maxGap: sessionGapMinutes * 60)
+        let cal = Calendar.current
+        let days = Dictionary(grouping: work) { cal.startOfDay(for: $0.start) }.sorted { $0.key > $1.key }
 
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -188,47 +194,43 @@ struct SessionsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    ForEach(work) { w in
-                        DisclosureGroup {
-                            ForEach(w.tree) { event in
-                                DisclosureGroup {
-                                    ForEach(event.children ?? []) { project in
-                                        TimeRow(name: project.name, seconds: project.seconds)
-                                            .contextMenu { deleteButton("“\(project.name)” in this session", project.sessionIDs) }
-                                    }
-                                } label: {
-                                    TimeRow(name: event.name, seconds: event.seconds, bold: true)
-                                        .contextMenu { deleteButton("“\(event.name)” in this session", event.sessionIDs) }
-                                }
-                            }
-                        } label: {
+                    ForEach(days, id: \.key) { day, sessions in
+                        Section {
+                            ForEach(sessions) { w in sessionRow(w) }
+                        } header: {
+                            let total = sessions.reduce(0) { $0 + $1.seconds }
                             HStack {
-                                Text(Self.sessionTitle(w))
-                                if w.manual {
-                                    Text("added by hand").font(.caption).foregroundStyle(.secondary)
-                                } else {
-                                    Text(w.tree.map(\.name).joined(separator: ", "))
-                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
+                                Text("\(day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())) · \(Fmt.hm(total))")
+                                    .font(.headline)
                                 Spacer()
-                                Text(Fmt.hm(w.seconds)).font(.body.weight(.semibold)).monospacedDigit()
+                                Button {
+                                    pendingDelete = PendingDelete(
+                                        title: "Remove \(Fmt.hm(total)) from \(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))?",
+                                        ids: sessions.flatMap { $0.pieces.map(\.id) })
+                                } label: { Label("Clear Day", systemImage: "trash") }
+                                .buttonStyle(.borderless)
                             }
-                            .contextMenu { deleteButton("this whole session", w.pieces.map(\.id)) }
                         }
                     }
                 }
                 .listStyle(.inset(alternatesRowBackgrounds: true))
             }
-            Text("A session is continuous Final Cut work; breaks of up to \(Int(sessionGapMinutes)) min are combined (change this in Settings). Click a session to see its events and projects. Right-click a session, event or project to delete that time.")
+            Text("A session is continuous Final Cut work; breaks of up to \(Int(sessionGapMinutes)) min are combined (change this in Settings). Click a session to see its events and projects. Use ✎ to change an event's or project's time, and the trash buttons to clear a session or a whole day. ✎ next to a time means it was edited by hand.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .sheet(isPresented: $showingAdd) {
             AddTimeSheet().environmentObject(store)
         }
-        .alert("Delete \(pendingDelete?.label ?? "")?", isPresented: Binding(
+        .sheet(item: $editing) { target in
+            EditTimeSheet(target: target).environmentObject(store).environmentObject(tracker)
+        }
+        .alert(pendingDelete?.title ?? "", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
-            Button("Delete", role: .destructive) {
-                if let ids = pendingDelete?.ids { store.deleteSessions(ids: ids) }
+            Button("Remove", role: .destructive) {
+                if let ids = pendingDelete?.ids {
+                    tracker.endLivePiece()
+                    store.deleteSessions(ids: ids)
+                }
                 pendingDelete = nil
             }
             Button("Cancel", role: .cancel) { pendingDelete = nil }
@@ -237,8 +239,56 @@ struct SessionsView: View {
         }
     }
 
-    private func deleteButton(_ label: String, _ ids: [Int64]) -> some View {
-        Button("Delete \(label)…", role: .destructive) { pendingDelete = (label, ids) }
+    @ViewBuilder
+    private func sessionRow(_ w: WorkSession) -> some View {
+        DisclosureGroup {
+            ForEach(w.tree) { event in
+                DisclosureGroup {
+                    ForEach(event.children ?? []) { project in
+                        itemRow(project, in: w, bold: false)
+                    }
+                } label: {
+                    itemRow(event, in: w, bold: true)
+                }
+            }
+        } label: {
+            HStack {
+                Text(Self.sessionTitle(w))
+                if w.manual {
+                    Text("added by hand").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(w.tree.map(\.name).joined(separator: ", "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Text(Fmt.hm(w.seconds) + (w.edited ? " ✎" : "")).font(.body.weight(.semibold)).monospacedDigit()
+                Button {
+                    pendingDelete = PendingDelete(title: "Remove \(Fmt.hm(w.seconds)) from the session \(Self.sessionTitle(w))?",
+                                                  ids: w.pieces.map(\.id))
+                } label: { Image(systemName: "trash") }
+                .buttonStyle(.borderless)
+                .help("Clear this session")
+            }
+        }
+    }
+
+    private func itemRow(_ node: WorkNode, in w: WorkSession, bold: Bool) -> some View {
+        HStack {
+            Text(node.name).fontWeight(bold ? .medium : .regular).lineLimit(1)
+            Spacer()
+            Text(Fmt.hm(node.seconds) + (node.edited ? " ✎" : "")).monospacedDigit().foregroundStyle(.secondary)
+            Button {
+                editing = EditTarget(name: node.name, pieces: node.pieces, sessionPieces: w.pieces, isEvent: bold)
+            } label: { Image(systemName: "pencil") }
+            .buttonStyle(.borderless)
+            .help("Edit this time")
+            Button {
+                pendingDelete = PendingDelete(title: "Remove \(Fmt.hm(node.seconds)) of “\(node.name)” from this session?",
+                                              ids: node.sessionIDs)
+            } label: { Image(systemName: "trash") }
+            .buttonStyle(.borderless)
+            .help("Clear this time")
+        }
     }
 
     /// "Thu, Dec 17 · 9:02 AM – 11:05 AM"
@@ -250,16 +300,73 @@ struct SessionsView: View {
     }
 }
 
-struct TimeRow: View {
+struct EditTarget: Identifiable {
+    let id = UUID()
     let name: String
-    let seconds: Double
-    var bold = false
+    let pieces: [Session]
+    let sessionPieces: [Session]
+    let isEvent: Bool
+}
+
+/// Change an event's or project's time within one session, or move it to
+/// another event/project.
+struct EditTimeSheet: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var tracker: Tracker
+    @Environment(\.dismiss) private var dismiss
+    let target: EditTarget
+    @State private var timeText = ""
+    @State private var eventID = ""
+    @State private var project = ""
+
+    private var current: Double { target.pieces.reduce(0) { $0 + $1.duration } }
+    /// The event and project the pieces share now (projects only when editing a project).
+    private var original: FCPContext { target.pieces[0].context }
 
     var body: some View {
-        HStack {
-            Text(name).fontWeight(bold ? .medium : .regular).lineLimit(1)
-            Spacer()
-            Text(Fmt.hm(seconds)).monospacedDigit().foregroundStyle(.secondary)
+        let events = store.knownEvents()
+        let newSeconds = Fmt.parseHM(timeText)
+        Form {
+            Text("Edit “\(target.name)” in this session").font(.headline)
+            TextField("Time (H:MM)", text: $timeText)
+            if newSeconds == nil {
+                Text("Enter time as H:MM, for example 1:37.").font(.caption).foregroundStyle(.red)
+            }
+            Picker("Event", selection: $eventID) {
+                ForEach(events) { e in Text("\(e.event)  (\(e.library))").tag(e.id) }
+            }
+            if !target.isEvent {
+                TextField("Project", text: $project)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Save") {
+                    tracker.endLivePiece()
+                    if let secs = newSeconds, abs(secs - current) >= 30 {
+                        store.setTotal(secs, of: target.pieces, in: target.sessionPieces)
+                    }
+                    let key = events.first { $0.id == eventID } ?? original.eventKey
+                    let p = project.trimmingCharacters(in: .whitespaces)
+                    if key != original.eventKey || (!target.isEvent && p != (original.project ?? "")) {
+                        // Pieces deleted by a shorter time are simply skipped by the UPDATE.
+                        for piece in target.pieces {
+                            let proj = target.isEvent ? piece.context.project : (p.isEmpty ? nil : p)
+                            store.reassign(ids: [piece.id], to: FCPContext(library: key.library, event: key.event, project: proj))
+                        }
+                    }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(newSeconds == nil)
+            }
+        }
+        .padding()
+        .frame(width: 420)
+        .onAppear {
+            timeText = Fmt.hm(current)
+            eventID = original.eventKey.id
+            project = original.project ?? ""
         }
     }
 }

@@ -56,6 +56,7 @@ struct WorkSession: Identifiable {
     var end: Date { pieces.map(\.end).max()! }
     var seconds: Double { pieces.reduce(0) { $0 + $1.duration } }
     var manual: Bool { pieces.allSatisfy(\.manual) }
+    var edited: Bool { pieces.contains(where: \.edited) }
     var tree: [WorkNode] { WorkNode.tree(pieces) }
 
     /// Groups sessions (any order) into work sessions, newest first.
@@ -64,7 +65,8 @@ struct WorkSession: Identifiable {
         var current: [Session] = []
         var currentEnd = Date.distantPast
         for s in sessions.filter({ !$0.manual }).sorted(by: { $0.start < $1.start }) {
-            if !current.isEmpty, s.start.timeIntervalSince(currentEnd) > maxGap {
+            let tiedToCurrent = s.workID != nil && current.contains { $0.workID == s.workID }
+            if !current.isEmpty, !tiedToCurrent, s.start.timeIntervalSince(currentEnd) > maxGap {
                 out.append(WorkSession(pieces: current))
                 current = []
             }
@@ -82,7 +84,9 @@ struct WorkNode: Identifiable {
     let id: String
     let name: String
     let seconds: Double
-    let sessionIDs: [Int64]
+    let pieces: [Session]
+    var sessionIDs: [Int64] { pieces.map(\.id) }
+    var edited: Bool { pieces.contains(where: \.edited) }
     var children: [WorkNode]?
 
     static func tree(_ pieces: [Session]) -> [WorkNode] {
@@ -91,10 +95,10 @@ struct WorkNode: Identifiable {
             let byProject = Dictionary(grouping: list) { $0.context.displayProject }
             let projects = byProject.map { name, ps in
                 WorkNode(id: key.id + "/" + name, name: name, seconds: ps.reduce(0) { $0 + $1.duration },
-                         sessionIDs: ps.map(\.id), children: nil)
+                         pieces: ps, children: nil)
             }.sorted { $0.seconds > $1.seconds }
             return WorkNode(id: key.id, name: key.event, seconds: list.reduce(0) { $0 + $1.duration },
-                            sessionIDs: list.map(\.id), children: projects)
+                            pieces: list, children: projects)
         }.sorted { $0.seconds > $1.seconds }
     }
 }
