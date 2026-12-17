@@ -57,6 +57,7 @@ final class TaskDetector: @unchecked Sendable {
     private var lastSample = Date.distantPast
     private var monitor: Any?
     private var onTask: (@MainActor (TaskKind) -> Void)?
+    private var lastTask: TaskKind?   // main thread only
 
     /// Starts watching clicks, drags, scrolls and key presses (only that they
     /// happen, never which keys) while Final Cut Pro is in front, and reports
@@ -90,13 +91,14 @@ final class TaskDetector: @unchecked Sendable {
     private func run(pid: pid_t, useFocus: Bool, point: CGPoint) {
         busy = true
         lastSample = Date()
+        let previous = lastTask
         queue.async {
-            let (task, note) = self.detect(pid: pid, useFocus: useFocus, point: point)
+            let (task, note) = self.detect(pid: pid, useFocus: useFocus, point: point, previous: previous)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.busy = false
                     Self.log(task: task, input: useFocus ? "key" : "mouse", note: note)
-                    if let task { self.onTask?(task) }
+                    if let task { self.lastTask = task; self.onTask?(task) }
                     if let (key, pt) = self.pending {
                         self.pending = nil
                         self.run(pid: pid, useFocus: key, point: pt)
@@ -114,7 +116,7 @@ final class TaskDetector: @unchecked Sendable {
         let text: String  // desc, id, title, help, lowercased
     }
 
-    private func detect(pid: pid_t, useFocus: Bool, point: CGPoint) -> (TaskKind?, String) {
+    private func detect(pid: pid_t, useFocus: Bool, point: CGPoint, previous: TaskKind?) -> (TaskKind?, String) {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
         var start: AXUIElement?
@@ -160,6 +162,23 @@ final class TaskDetector: @unchecked Sendable {
 
         if all.contains("caption") || all.contains("subtitle") { return (.captions, note) }
 
+        // Clicking an inspector's tab button: the tab says what's next.
+        if let first = chain.first, first.role == "AXCheckBox", first.text.contains(" inspector") {
+            if first.text.contains("color inspector") { return (.colour, note) }
+            if first.text.contains("audio inspector") { return (.audio, note) }
+            if first.text.contains("caption") { return (.captions, note) }
+            if first.text.contains("share inspector") { return (.export, note) }
+            return (nil, "inspector tab: " + note)   // video, text, info…: wait for the next click
+        }
+
+        // The Text inspector edits titles, and caption text after a caption is selected.
+        if chain.contains(where: { $0.role == "AXScrollArea" && $0.text.hasPrefix("text") }) {
+            return (previous == .captions ? .captions : .effects, note + " [text inspector]")
+        }
+
+        // The audio inspector header (volume slider) and audio meters.
+        if all.contains("volume slider") || all.contains("audio meter") { return (.audio, note) }
+
         // Inspector: which tab is showing, then which section you're in.
         if let pane = Self.inspectorPane(chain) {
             let tab = Self.selectedTab(near: pane.pane, containing: "inspector") ?? ""
@@ -179,8 +198,10 @@ final class TaskDetector: @unchecked Sendable {
         }
 
         // A click on a bare window, toolbar or divider says nothing about the task.
-        if let first = roles.first, ["AXWindow", "AXApplication", "AXToolbar", "AXSplitGroup", "AXSplitter"].contains(first) {
-            return (nil, "background: " + note)
+        if let first = chain.first {
+            let bare = ["AXWindow", "AXApplication", "AXToolbar", "AXSplitGroup", "AXSplitter"].contains(first.role)
+                || (["AXGroup", "AXScrollArea"].contains(first.role) && first.text.trimmingCharacters(in: .whitespaces).isEmpty)
+            if bare { return (nil, "background: " + note) }
         }
 
         if Self.strongColour.contains(where: all.contains) { return (.colour, note) }
@@ -285,7 +306,8 @@ final class TaskDetector: @unchecked Sendable {
             let el = queue.removeFirst()
             seen += 1
             let a = batch(el, [kAXRoleAttribute, kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute, kAXChildrenAttribute])
-            let text = [a[1], a[2]].compactMap { $0 as? String }.joined(separator: " ").lowercased()
+            let value = (a[3] as? String).flatMap { $0.count <= 80 ? $0 : nil } ?? ""
+            let text = ([a[1], a[2]].compactMap { $0 as? String } + [value]).joined(separator: " ").lowercased()
             if match(a[0] as? String ?? "", text, a[3]) { return true }
             queue += (a[4] as? [AXUIElement]) ?? []
         }
