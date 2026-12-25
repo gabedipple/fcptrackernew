@@ -11,8 +11,9 @@ import ApplicationServices
 /// the project name (Final Cut 11, found with --ax-dump). The reader walks Final Cut's window, collects text that
 /// exactly matches a project name from the library scan, and accepts it only
 /// from the project-name button or from under an element that mentions
-/// "timeline". Lists, tables, outlines and the Browser's "display name"
-/// fields (which show every project's name) are skipped. Once found, the
+/// "timeline". Lists, tables, outlines, the Browser's "display name"
+/// fields (which show every project's name) and the timeline's clips (a clip
+/// can share a project's name) are skipped. Once found, the
 /// element is cached and simply re-read each tick, so switching projects
 /// shows up as a new value; if it goes stale the walk runs again.
 ///
@@ -52,6 +53,7 @@ final class AXReader: @unchecked Sendable {
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
     private var cached: AXUIElement?
+    private var cachedScore = 0
     private var cachedPid: pid_t = 0
     private var lastWalk = Date.distantPast
     private var lastFoundPath = ""
@@ -70,13 +72,19 @@ final class AXReader: @unchecked Sendable {
         if let el = cached {
             if let text = Self.text(of: el), knownProjects.contains(Self.clean(text)) {
                 lastName = Self.clean(text)
-                return lastName
+                // Not Final Cut's own project-name button: keep looking for
+                // it every so often, as this match may be a lookalike.
+                if cachedScore < 3, Date().timeIntervalSince(lastWalk) >= rewalkInterval {
+                    cached = nil
+                } else {
+                    return lastName
+                }
+            } else {
+                // Element gone or now shows something else (e.g. a compound clip):
+                // look again. It was there a moment ago: allow one quick re-find.
+                cached = nil
+                lastWalk = .distantPast
             }
-            // Element gone or now shows something else (e.g. a compound clip):
-            // look again, but not more than every few seconds.
-            cached = nil
-            // It was there a moment ago: allow one quick re-find.
-            lastWalk = .distantPast
         }
         guard Date().timeIntervalSince(lastWalk) >= rewalkInterval else { return nil }
         lastWalk = Date()
@@ -101,6 +109,7 @@ final class AXReader: @unchecked Sendable {
         // isn't what's open, so then the saved-files guess is used instead.
         guard let best, best.score >= 2 else { lastName = nil; return nil }
         cached = best.el
+        cachedScore = best.score
         lastFoundPath = best.path
         lastName = Self.text(of: best.el).map(Self.clean)
         return lastName
@@ -110,7 +119,7 @@ final class AXReader: @unchecked Sendable {
 
     static let projectNameButtonID = "editor/timelineContainer/toolbar/projectNamePopUpButton"
 
-    private static let skippedRoles: Set<String> = ["AXList", "AXTable", "AXOutline", "AXRow", "AXCell", "AXBrowser", "AXMenuBar", "AXMenu"]
+    private static let skippedRoles: Set<String> = ["AXLayoutArea", "AXList", "AXTable", "AXOutline", "AXRow", "AXCell", "AXBrowser", "AXMenuBar", "AXMenu"]
 
     private static func walk(_ el: AXUIElement, depth: Int, path: String, timeline: Bool, budget: inout Int,
                              visit: (_ el: AXUIElement, _ text: String, _ path: String, _ score: Int) -> Bool) {
