@@ -8,6 +8,12 @@ struct FCPTimeTrackerApp: App {
     init() {
         // Diagnostic: write Final Cut's accessibility tree to
         // ~/Library/Application Support/FCPTimeTracker/ax-dump.txt and quit.
+        if CommandLine.arguments.contains("--ax-probe") {
+            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FCPTimeTracker")
+            let text = FCPDetector.runningFinalCut().map { AXReader.probe(pid: $0.processIdentifier) } ?? "Final Cut isn't running"
+            try? text.write(to: dir.appendingPathComponent("ax-probe.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
         if CommandLine.arguments.contains("--ax-dump") {
             AXReader.writeDump()
             exit(0)

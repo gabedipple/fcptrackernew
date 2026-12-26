@@ -11,9 +11,10 @@ import ApplicationServices
 /// the project name (Final Cut 11, found with --ax-dump). The reader walks Final Cut's window, collects text that
 /// exactly matches a project name from the library scan, and accepts it only
 /// from the project-name button or from under an element that mentions
-/// "timeline". Lists, tables, outlines, the Browser's "display name"
-/// fields (which show every project's name) and the timeline's clips (a clip
-/// can share a project's name) are skipped. Once found, the
+/// "timeline". Lists, tables, outlines, the Browser's clips and "display
+/// name" fields (which show every project's name) and the timeline's clips
+/// (a clip can share a project's name) are skipped: they are also most of
+/// Final Cut's elements, and each one takes a round trip to read. Once found, the
 /// element is cached and simply re-read each tick, so switching projects
 /// shows up as a new value; if it goes stale the walk runs again.
 ///
@@ -79,6 +80,13 @@ final class AXReader: @unchecked Sendable {
                 } else {
                     return lastName
                 }
+            } else if cachedScore >= 3, Self.text(of: el) != nil {
+                // Final Cut's project-name button, showing something that isn't
+                // a known project (a compound clip, or a project created since
+                // the last scan). It's still the right element: keep it, as
+                // walking Final Cut's window again can take minutes.
+                lastName = nil
+                return nil
             } else {
                 // Element gone or now shows something else (e.g. a compound clip):
                 // look again. It was there a moment ago: allow one quick re-find.
@@ -130,6 +138,7 @@ final class AXReader: @unchecked Sendable {
                            kAXTitleAttribute, kAXValueAttribute, kAXChildrenAttribute])
         let role = a[0] as? String ?? "?"
         if skippedRoles.contains(role) { return }
+        if role == "AXScrollArea", (a[2] as? String) == "organizer" { return }
         let ident = a[1] as? String ?? ""
         let desc = a[2] as? String ?? ""
         let title = a[3] as? String ?? ""
@@ -173,8 +182,41 @@ final class AXReader: @unchecked Sendable {
             guard depth < maxDepth else { return }
             for c in elements(el, kAXChildrenAttribute) { rec(c, depth + 1) }
         }
-        for w in elements(app, kAXWindowsAttribute) { rec(w, 0) }
+        AXUIElementSetMessagingTimeout(app, 3)
+        var windows = elements(app, kAXWindowsAttribute)
+        out.append("windows: \(windows.count)")
+        if windows.isEmpty, let main = element(app, kAXMainWindowAttribute) { windows = [main] }
+        for w in windows { rec(w, 0) }
         out.append("nodes: \(count)")
+        return out.joined(separator: "\n")
+    }
+
+    /// Quick timing probe (run with --ax-probe): how Final Cut's tree answers.
+    static func probe(pid: pid_t) -> String {
+        var out = ["Accessibility allowed: \(isTrusted)", "Final Cut pid: \(pid)"]
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        var t = Date()
+        func lap(_ s: String) { out.append(String(format: "%.2fs ", Date().timeIntervalSince(t)) + s); t = Date() }
+        var v: AnyObject?
+        let err = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v)
+        lap("windows err=\(err.rawValue) count=\((v as? [AXUIElement])?.count ?? -1)")
+        let main = element(app, kAXMainWindowAttribute)
+        lap("main window: \(main.map { string($0, kAXTitleAttribute) ?? "-" } ?? "none")")
+        var visited = 0
+        var found: [String] = []
+        func rec(_ el: AXUIElement, _ d: Int) {
+            visited += 1
+            guard visited < 20000, d < 30 else { return }
+            let a = batch(el, [kAXRoleAttribute, kAXIdentifierAttribute, kAXTitleAttribute, kAXChildrenAttribute, kAXDescriptionAttribute])
+            let role = a[0] as? String ?? "?"
+            if (a[1] as? String) == projectNameButtonID { found.append("button title=\(a[2] as? String ?? "nil") at node \(visited)") }
+            if skippedRoles.contains(role) { return }
+            if role == "AXScrollArea", (a[4] as? String) == "organizer" { return }
+            for c in (a[3] as? [AXUIElement]) ?? [] { rec(c, d + 1) }
+        }
+        if let main { rec(main, 0) }
+        lap("walk visited \(visited) nodes; \(found.isEmpty ? "button not found" : found.joined(separator: "; "))")
         return out.joined(separator: "\n")
     }
 
