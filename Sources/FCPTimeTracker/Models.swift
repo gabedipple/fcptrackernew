@@ -9,7 +9,9 @@ struct FCPContext: Hashable, Codable {
     var project: String?
 
     static let eventWorkLabel = "Event work (no project)"
-    static let unknown = FCPContext(library: "Unknown library", event: "Unknown event", project: nil)
+    /// Placeholder older versions logged when the project wasn't detected yet.
+    /// No longer written; Store.removeUnknownEvent() cleans up old rows.
+    static let legacyUnknown = FCPContext(library: "Unknown library", event: "Unknown event", project: nil)
 
     var displayProject: String { project ?? Self.eventWorkLabel }
     var eventKey: EventKey { EventKey(library: library, event: event) }
