@@ -58,6 +58,9 @@ final class Tracker: ObservableObject {
     private var started = false
     private var sessionID: Int64?
     private var sessionContext: FCPContext?
+    /// Time tracked before the project was known, waiting to be assigned.
+    private var pendingStart: Date?
+    private var pendingLastTick: Date?
     private var lastTrackedTick: Date?
     private var lastScan = Date.distantPast
 
@@ -166,14 +169,27 @@ final class Tracker: ObservableObject {
         }
 
         status = .tracking
-        let ctx = context ?? .unknown
+        guard let ctx = context else {
+            // The project isn't known yet (usually the first seconds after
+            // launch). Hold the time and give it to the first project that's
+            // detected, rather than logging it under a placeholder.
+            if let last = pendingLastTick, now.timeIntervalSince(last) >= tickInterval * 4 {
+                pendingStart = nil
+            }
+            if pendingStart == nil { pendingStart = now }
+            pendingLastTick = now
+            return
+        }
         let contiguous = lastTrackedTick.map { now.timeIntervalSince($0) < tickInterval * 4 } ?? false
 
         if let id = sessionID, sessionContext == ctx, sessionTask == task, contiguous {
             store.updateSessionEnd(id: id, end: now)
         } else {
             // Switching projects: hand over seamlessly at the previous tick.
-            let startAt = (contiguous && sessionID != nil) ? (lastTrackedTick ?? now) : now
+            var startAt = (contiguous && sessionID != nil) ? (lastTrackedTick ?? now) : now
+            if let pending = pendingStart, let last = pendingLastTick, now.timeIntervalSince(last) < tickInterval * 4 {
+                startAt = min(startAt, pending)
+            }
             closeSession()
             sessionID = store.insertSession(start: startAt, end: now, context: ctx, task: task)
             sessionContext = ctx
@@ -204,6 +220,8 @@ final class Tracker: ObservableObject {
         sessionTask = nil
         sessionStart = nil
         lastTrackedTick = nil
+        pendingStart = nil
+        pendingLastTick = nil
     }
 
     static func secondsSinceLastInput() -> TimeInterval {

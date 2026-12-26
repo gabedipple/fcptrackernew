@@ -44,3 +44,19 @@ lets you delete time you don't want to bill, and add time by hand.
 Reports › Settings › "What it sees in Final Cut" shows the libraries found and
 the most recently saved events and projects. If a library on an external drive
 doesn't show up, allow the app to access removable volumes when macOS asks.
+
+## Look and appearance
+
+The app uses a glass look: frosted, see-through panels over soft colour blobs.
+Light mode is "Aurora" (blue, aqua and violet) and dark mode is "Night Glass"
+(magenta, violet and teal on near-black). Choose **System**, **Light** or **Dark** at the bottom of the Reports
+sidebar or in **Reports › Settings**; System follows your Mac's setting.
+
+Text is set in DM Sans and numbers in Outfit, both under the SIL Open Font
+License (see `Resources/Fonts`). `build-app.sh` copies them into the app; when
+they're missing (for example with `swift run`), the system font is used.
+
+The icon is a clapperboard clock (`Resources/Icon`). `build-app.sh` turns the
+light version into `AppIcon.icns` for Finder; while the app runs, its own windows
+switch between the light and dark versions to match the appearance. The menu bar
+shows the same clapper as a template glyph that macOS tints.

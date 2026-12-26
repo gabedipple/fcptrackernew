@@ -8,10 +8,19 @@ struct FCPTimeTrackerApp: App {
     init() {
         // Diagnostic: write Final Cut's accessibility tree to
         // ~/Library/Application Support/FCPTimeTracker/ax-dump.txt and quit.
+        if CommandLine.arguments.contains("--ax-probe") {
+            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FCPTimeTracker")
+            let text = FCPDetector.runningFinalCut().map { AXReader.probe(pid: $0.processIdentifier) } ?? "Final Cut isn't running"
+            try? text.write(to: dir.appendingPathComponent("ax-probe.txt"), atomically: true, encoding: .utf8)
+            exit(0)
+        }
         if CommandLine.arguments.contains("--ax-dump") {
             AXReader.writeDump()
             exit(0)
         }
+        AppFont.registerBundled()
+        Appearance.apply()
+        AppIcon.followAppearance()
         Tracker.shared.start()
     }
 
@@ -31,13 +40,13 @@ struct FCPTimeTrackerApp: App {
             ReportsView()
                 .environmentObject(tracker)
                 .environmentObject(store)
-                .frame(minWidth: 820, minHeight: 560)
+                .frame(minWidth: 940, minHeight: 620)
         }
-        .defaultSize(width: 980, height: 680)
+        .defaultSize(width: 1120, height: 780)
     }
 }
 
-/// Clock icon in the menu bar, plus today's total while tracking.
+/// Clapperboard clock in the menu bar, plus today's total while tracking.
 struct MenuBarLabel: View {
     @EnvironmentObject var tracker: Tracker
     @EnvironmentObject var store: Store
@@ -48,10 +57,14 @@ struct MenuBarLabel: View {
             let total = store.sessions(from: today.start, to: today.end).reduce(0.0) {
                 $0 + min($1.end, today.end).timeIntervalSince(max($1.start, today.start))
             }
-            Image(systemName: "record.circle")
+            MenuBarGlyph()
             Text(Fmt.hm(total))
         } else {
-            Image(systemName: tracker.status == .paused ? "pause.circle" : "clock")
+            if tracker.status == .paused {
+                Image(systemName: "pause.circle")
+            } else {
+                MenuBarGlyph()
+            }
         }
     }
 }
